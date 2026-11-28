@@ -3017,6 +3017,77 @@ UNIT
 MQTT_ACCOUNTS_UNITS=""
 manage_mqtt_device_accounts
 
+# ── gethome studio's services go before anything of the hub's own ─────────
+# gethome studio's services can run on this machine: units named
+# ds-<service>-<project key>, in ds.slice. When this board runs short of
+# memory, or its card of room, the hub stops them before it gives up a radio or
+# the room its next update needs. Stopping a unit is root's, so it is the same
+# shape again: the hub writes a request into its own data directory, the path
+# unit notices, and the root script stops every one that is running with
+# systemctl disable --now. deploy/studio-services.sh says which, and what it
+# never touches.
+#
+# `enabled` is the capability, written in the same breath as the units for the
+# reason `update/enabled` is: `hub.env` never reaches an upgraded hub. Without
+# it the hub says nothing about Studio's services on `GET /hub` and asks for
+# nothing, so it never promises a protection this machine cannot give.
+manage_studio_services() {
+  local helper="${GETHOME_STUDIO_SERVICES_BIN:-/usr/local/lib/gethome-studio-services.sh}"
+  local services_dir="${DATA_DIR}/studio-services"
+
+  # Everything inside the directory as the hub's account (`as_service_user`).
+  as_service_user mkdir -p "$services_dir" 2>/dev/null || true
+  as_service_user rm -f "$services_dir/enabled" 2>/dev/null || true
+
+  if ! $SUDO install -m 0755 "$HUB_DIR/deploy/studio-services.sh" "$helper" 2>/dev/null; then
+    warn "Could not install the helper that stops gethome studio's services, so this hub cannot stop them when it runs short of memory or room."
+    return 0
+  fi
+
+  $SUDO tee /etc/systemd/system/gethome-studio-services.path >/dev/null <<UNIT
+[Unit]
+Description=Notice that the gethome hub asked for gethome studio's services to be stopped
+
+[Path]
+PathModified=${services_dir}/request
+Unit=gethome-studio-services.service
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+  # Started by the path unit and nothing else: no [Install], never enabled, so
+  # it never runs at boot with nothing asked of it. No start limit, for the
+  # device accounts' reason: a refusal to start parks the path unit too, and a
+  # hub that can no longer stop a service is one that gives up a radio instead.
+  # Three minutes is room for several services to stop and for one that has to
+  # be killed after systemd's own ninety seconds; the hub waits a little longer
+  # than that for the answer, so an answer never arrives after it stops waiting.
+  $SUDO tee /etc/systemd/system/gethome-studio-services.service >/dev/null <<UNIT
+[Unit]
+Description=Stop gethome studio's services for the gethome hub
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+RemainAfterExit=no
+Environment=GETHOME_CONF=${CONF_DIR}
+Environment=GETHOME_USER=${SERVICE_USER}
+Environment=GETHOME_GROUP=${SERVICE_USER}
+ExecStart=${helper} --quiet
+TimeoutStartSec=180
+UNIT
+
+  # A hub that tried an earlier build may hold files root made here; `chown -R`
+  # hands them back without following anything (see `as_service_user`).
+  $SUDO chown -R "$SERVICE_USER:$SERVICE_USER" "$services_dir" 2>/dev/null || true
+  as_service_user chmod 0750 "$services_dir" 2>/dev/null || true
+  as_service_user touch "$services_dir/enabled" 2>/dev/null || true
+  STUDIO_SERVICES_UNITS=1
+}
+STUDIO_SERVICES_UNITS=""
+manage_studio_services
+
 $SUDO systemctl daemon-reload
 $SUDO systemctl enable gethome-hubd.service >/dev/null 2>&1
 $SUDO systemctl enable gethome-zigbee-detect.service >/dev/null 2>&1 || true
@@ -3027,6 +3098,9 @@ if [[ -n "$WIFI_NETWORKS_UNITS" ]]; then
 fi
 if [[ -n "$MQTT_ACCOUNTS_UNITS" ]]; then
   $SUDO systemctl enable --now gethome-mqtt-accounts.path >/dev/null 2>&1 || true
+fi
+if [[ -n "$STUDIO_SERVICES_UNITS" ]]; then
+  $SUDO systemctl enable --now gethome-studio-services.path >/dev/null 2>&1 || true
 fi
 # Zigbee2MQTT, when it is already running, is holding a broker connection that
 # was opened before any of this and may have been anonymous. Its unit has just

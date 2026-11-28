@@ -731,6 +731,23 @@ that replay for three-quarters of an hour beside a hub with both radios up
 stood Matter down on 2026-10-26. Check which radios are live before loading a
 hub that is somebody's home.
 
+**Which is why gethome studio's services go first.** They can run on the
+hub's own machine (units `ds-<service>-<project key>` in `ds.slice`), and the
+same arithmetic made them the one thing on the board that was never given
+back: short of memory, the hub stood a radio down while they
+went on running. So when free memory is gone in three of the last ten checks —
+the *warning* level, on any board and with one radio live or two — the hub
+stops them first, and the starvation it counted starts again: a radio goes only
+if six of the next ten checks are still short without them. Throttling and an
+`oom_kill` still go straight to a radio. Throttling is the hub's own cgroup at
+its own `MemoryHigh`, which stopping somebody else's service does not change;
+and each of those units carries `OOMScoreAdjust=800` against Zigbee2MQTT's 500
+and the hub's -500, so a kill counted in either is one the kernel made with no
+service left to take first, or Zigbee2MQTT's own `MemoryMax`. The hub also
+stops them when its card has less than 150 MB free, which is what its next
+update needs. [api.md](api.md#gethome-studios-services-on-the-hubs-machine-studioservices)
+has the wire shape.
+
 When it fires, the hub writes `auto` to `<data>/radio-mode` and the path unit
 applies it exactly as if somebody had pressed it in the app — `auto` rather
 than a named radio, because that rule already exists and inventing a second one

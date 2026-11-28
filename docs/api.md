@@ -1114,6 +1114,19 @@ Zero 2 W instead only *reports*: there is no second radio to hand back, the
 board is supposed to run them, and taking one off a 4 GB board would be the hub
 making a working home smaller to fix a problem that is somewhere else.
 
+**gethome studio's services go before a radio.** Where the hub's machine also
+runs gethome studio's services, a board whose free memory is
+almost gone in three of the last ten checks — the warning level, on any board,
+with one radio live or two — stops them first, and the starvation it counted
+starts again: a radio is handed back only if six of the next ten checks are
+still short without them. Throttling and an out-of-memory kill still go
+straight to a radio. Throttling is the hub's own cgroup at its own
+`MemoryHigh`, which stopping somebody else's service does not change; and each
+of these units carries `OOMScoreAdjust=800` against Zigbee2MQTT's 500 and the
+hub's -500, so a kill counted in either is one the kernel made with no service
+left to take first, or Zigbee2MQTT's own `MemoryMax`. See
+[gethome studio's services](#gethome-studios-services-on-the-hubs-machine-studioservices).
+
 That report is `radio.pressure`, and it is present on any hardware:
 
 | Field | Meaning |
@@ -1459,6 +1472,72 @@ Zigbee on a hub with no coordinator is a reasonable thing to do, correctly
 changes nothing, and has no target that will ever be live — so it has to end by
 timing out. `auto` always uses the window, because it names no single radio to
 check against.
+
+### gethome studio's services on the hub's machine (`studioServices`)
+
+gethome studio's services can run on the hub's own machine: systemd units
+named `ds-<service>-<project key>`, in `ds.slice`, under memory ceilings set
+from what was free when they were put there. A board changes after that, and
+the hub used to be the one that paid. Now it stops them **before it gives
+anything of its own away**:
+
+- **When memory runs short** — free memory almost gone (`MemAvailable` below 8%
+  of the board, or 40 MB) in three of the last ten checks, before the six that
+  hand a radio back. See
+  [above](#running-both-radios-on-a-board-measured-for-one) for what still goes
+  straight to a radio, and why.
+- **When the card runs low** — less than **150 MB** free on the hub's data
+  partition, as the hub's own account sees it, checked every five minutes.
+  That is what the hub's next update needs: a 49 MB download unpacked beside
+  the running build into about 100 MB, with the running build kept for a
+  rollback. Stopping one frees nothing already written; it stops the card
+  filling further.
+
+Stopping one is `systemctl disable --now`, so it **stays stopped across a
+reboot until somebody starts it again**. The hub never stops a unit itself: it
+records a request in `<data>/studio-services/`, `gethome-studio-services.path`
+notices, and a root oneshot (`deploy/studio-services.sh`) stops every running
+unit that both has a name of that shape and sits in `ds.slice`, then writes
+back which. Nothing else on the machine is ever touched.
+
+`GET /hub` carries what happened as a top-level block, and so does the
+[`hubStatus` frame](#when-a-radio-comes-or-goes--or-is-switched-hubstatus),
+from the same snapshot:
+
+```json
+"studioServices": {
+  "stopped": {
+    "at": 1764400000000,
+    "reason": "card",
+    "detail": "the card had 112 MB free, less than the 150 MB the hub needs to update itself",
+    "units": ["ds-weather-0123abcd"]
+  }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `stopped` | the last time the hub stopped them. Absent until it first has to, then **kept until the next time**, so a client can say why a service is not running |
+| `stopped.at` | epoch ms they were stopped |
+| `stopped.reason` | `"memory"` or `"card"`. **An open word**: a client that meets one it does not know falls back on `detail` |
+| `stopped.detail` | one clause naming what was measured, in the form `radio.standDown.detail` takes — *this board had almost no free memory left in 3 of the last 10 checks*, or the card's above |
+| `stopped.units` | the services it stopped, **by name** — `ds-<service>-<project key>`, without `.service` |
+
+**Presence is the capability**, the `history` way. A hub carrying the block
+stops Studio's services before its radios and when its card runs low, and
+`{}` is one that has never had to. A hub without it is older than this, or its
+installer could not put the root script in place (the installer writes
+`<data>/studio-services/enabled` beside the units, and the hub reads that once
+at start) — either way it stops nothing, and an app should not say it would.
+The block is on the public route like the rest of it, so the unit names are
+readable by anything on the home's network that can ask `GET /hub`.
+
+Each stop also writes one activity row, `hub.services-stopped`, with **no**
+`memberId` — nobody did this — whose `message` is the whole sentence (*The hub
+stopped gethome studio's services to keep itself running: its card was nearly
+full.*) and whose `data` is `{reason, detail, units}`; then a `hubStatus`
+frame. A request that found nothing of Studio's running by the time root looked
+stops nothing, and writes and says nothing.
 
 ### Which member you are (`isSelf` and `PATCH /members/me`)
 
@@ -3483,8 +3562,8 @@ The kinds: `device.command`, `device.added`, `device.removed`,
 `member.left`, `member.removed`,
 `member.renamed`, `member.role-changed`, `role.added`, `role.renamed`,
 `role.changed`, `role.removed`, `home.renamed`, `hub.radio`,
-`hub.radio-stood-down`, `hub.radio-restored`, `hub.mqtt`, `hub.update`,
-`hub.wifi`, `adapter.error`,
+`hub.radio-stood-down`, `hub.radio-restored`, `hub.services-stopped`,
+`hub.mqtt`, `hub.update`, `hub.wifi`, `adapter.error`,
 `zigbee.interview-failed`, `zigbee.left`, `zigbee.permit-join`,
 `zigbee.permit-join-closed`, `matter.commission`, `apikey.added`,
 `apikey.changed`, `apikey.removed`, `automation.added`, `automation.renamed`,
@@ -3543,7 +3622,11 @@ did. `hub.radio-stood-down` and `hub.radio-restored` are the two entries here wi
 another go, and naming somebody would be attributing a decision nobody made.
 They carry `reason`/`detail`/`count` and `attempt`/`count` instead. A feed that
 showed only the first would read as a hub that keeps taking things away; both
-are [described above](#running-both-radios-on-a-board-measured-for-one). `zigbee.permit-join` also carries `data.seconds` — the **live**
+are [described above](#running-both-radios-on-a-board-measured-for-one).
+`hub.services-stopped` is the third with no member: the hub stopping gethome
+studio's services on its own machine, for memory or for room, before giving up
+anything of its own. It carries `reason`, `detail` and `units` (the services
+it stopped, by name) — [described above](#gethome-studios-services-on-the-hubs-machine-studioservices). `zigbee.permit-join` also carries `data.seconds` — the **live**
 window the hub ended up with, not the number that was asked for.
 `matter.commission` is written when pairing *starts* and never carries the
 pairing code: that is the accessory's credential, and every member reads this
@@ -3862,6 +3945,13 @@ answer either, since not every app polls — the gethome iOS app doesn't, so a
 switch made in gethome studio never reached the phone at all. The frame is
 sent from the route, and carries a **stale `matter`** for the same reason the
 response does: what is live comes from the adapters, a moment later.
+
+**And it fires when the hub stops gethome studio's services**, after the
+`hub.services-stopped` row, carrying the `studioServices` block
+`GET /hub` answers with — so a service's row in an app open at that moment
+says why it stopped without asking. The block is in the same snapshot as
+`zigbee` and `radio`, so the frame and the route never disagree about it; see
+[gethome studio's services](#gethome-studios-services-on-the-hubs-machine-studioservices).
 
 Note what this does **not** do: pulling a coordinator out does not switch a
 one-radio board to Matter. That is deliberate and is covered in

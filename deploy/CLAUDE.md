@@ -522,6 +522,38 @@ in `deploy/install.sh` must stay accurate.
   afresh; `test/mqtt-device-accounts.test.ts` asks the script the hostile
   questions without one; `test/deploy-config.test.ts` pins the installer's
   half. `docs/api.md` is canonical for the routes.
+- **gethome studio's services on the hub's machine are stopped the way a radio
+  is switched: the hub asks, root does it.** They are units named
+  `ds-<service>-<project key>` in `ds.slice`, and the hub stops them before it
+  gives anything of its own away — memory at the warning level
+  (`core/radio-pressure.ts`), and a card below the 150 MB its next update needs
+  (`core/studio-services.ts`). The hub writes `<data>/studio-services/request`
+  (an id and nothing else), `gethome-studio-services.path` notices, and
+  `deploy/studio-services.sh` (installed as
+  `/usr/local/lib/gethome-studio-services.sh`, root, `Type=oneshot`) stops them
+  and writes `result`. Six things to keep. **What it stops is asked of systemd,
+  never read from the request**, and a unit needs **both** the name shape
+  (`^ds-[a-z0-9][a-z0-9-]{0,62}$`, the pattern `STUDIO_UNIT` holds in the hub,
+  and `test/deploy-config.test.ts` holds the two together) **and**
+  `Slice=ds.slice` — either alone is a guess, and anything else on the machine
+  has neither. **Stopped with `systemctl disable --now`**, and a plain `stop`
+  where that fails, so it stays stopped across a reboot until somebody starts
+  it again — and a unit still active afterwards is not reported as stopped.
+  **Units by service name in the answer**, without `.service`; the hub reads
+  back only names of that shape. **An answer with no units still answers**: the
+  hub only asks when it saw one running, so "none" is a race, and silence would
+  hold a radio back for the whole wait. **Everything in `<data>/studio-services/`
+  is the hub account's** (`as_hub`, the Wi-Fi bullet's rule), the script
+  **always exits 0**, the service is **never enabled** and carries
+  `StartLimitIntervalSec=0`. And **`TimeoutStartSec=180` is below the hub's
+  200-second wait** (a test compares the two), so an answer can only arrive
+  after the hub gave up across a restart — which the hub collects at start,
+  under the reason it wrote down *before* the request. `enabled` is the
+  capability, touched once the units are written; without it `GET /hub`
+  carries no `studioServices` block and the hub asks for nothing.
+  `test/deploy-studio-services.test.ts` runs the real script against a fake
+  `systemctl` and asks it the hostile questions; `test/studio-services.test.ts`
+  runs it from behind the hub's own half.
 - **Zigbee and Wi-Fi are one band, and upstream's default channel is inside the
   commonest Wi-Fi channel there is.** 802.15.4 channels 11–26 are 2 MHz wide and
   5 MHz apart from 2405 MHz, a 20 MHz Wi-Fi channel is its centre ±11 MHz, so

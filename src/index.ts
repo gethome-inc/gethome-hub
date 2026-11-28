@@ -32,6 +32,7 @@ import { activityForLifecycleEvent, normalizeBridgeEvent } from './core/zigbee-e
 import { buildServer } from './api/server.js';
 import { MdnsAdvertiser } from './mdns/advertiser.js';
 import { createRadioPressureWatch, type RadioPressureWatch } from './core/radio-pressure.js';
+import { StudioServices, studioServicesStoppedMessage } from './core/studio-services.js';
 import { lazyAiAssist } from './ai/lazy.js';
 import { MappingLibrary } from './ai/library.js';
 import { AutomationStore } from './automations/store.js';
@@ -324,6 +325,25 @@ async function main(): Promise<void> {
 
   let radioPressure: RadioPressureWatch | undefined;
 
+  // gethome studio's services on this machine, which go before anything of the
+  // hub's own: the memory watch below stops them before a radio, and this
+  // watches the card for the hub's next update. It asks a root script to stop
+  // them and says so afterwards — the record first, so `GET /hub` answers it,
+  // then the row and the frame. `memberId` is absent for the reason the radio
+  // stand-down's is: nobody did this.
+  const studioServices = new StudioServices({
+    dataDir: config.DATA_DIR,
+    log: log.child({ module: 'studio-services' }),
+    onStopped: async (stop) => {
+      await activity.record({
+        kind: 'hub.services-stopped',
+        message: studioServicesStoppedMessage(stop.reason),
+        data: { reason: stop.reason, detail: stop.detail, units: stop.units },
+      });
+      events.emit('hubStatusChanged');
+    },
+  });
+
   // Somebody standing in front of a device: a Matter pairing in flight, or the
   // Zigbee network open for joining. Neither the radio watch's retry nor an
   // automatic update restarts the hub in the middle of one.
@@ -400,6 +420,7 @@ async function main(): Promise<void> {
     // slow radio cannot hold port 8420 closed), and the watch needs to know
     // which radios came up. One indirection is cheaper than moving either.
     radioPressure: { pressure: () => radioPressure?.pressure() },
+    studioServices,
     z2mDataDir: config.Z2M_DATA_DIR,
     zigbeeEnvFile: config.ZIGBEE_ENV_FILE,
     mqtt: {
@@ -550,8 +571,14 @@ async function main(): Promise<void> {
     // Pressure is news on every board, so this reaches every app whatever the
     // hardware — on a Pi 5 it is the *whole* of what the hub does about it.
     onPressure: () => events.emit('hubStatusChanged'),
+    // Studio's services go first: a starved board stops them before it hands
+    // a radio back, and the radio follows only if it is still short after.
+    studioServices,
   });
   radioPressure.start();
+  // The card, every few minutes — and any answer the root script gave while
+  // the hub was restarting, written down and said now.
+  studioServices.start();
 
   const stopping = { value: false };
   const shutdown = async (signal: string) => {
@@ -561,6 +588,7 @@ async function main(): Promise<void> {
     permitJoin.stop();
     mqttDeviceAccounts.stop();
     radioPressure?.stop();
+    studioServices.close();
     updateOutcomes.stop();
     photos.stop();
     for (const stop of stopChatSweeps) stop();

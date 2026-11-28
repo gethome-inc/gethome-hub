@@ -269,6 +269,35 @@ there, because those reach the routes as well. `docs/api.md` and
   every restart — which is bounded by `MemoryHigh` throttling long before
   anything is killed rather than by luck; `docs/zigbee.md` records the two
   alternatives that were considered and left out.
+- **gethome studio's services go before anything of the hub's own**
+  (`studio-services.ts`, and a hook in `radio-pressure.ts`). They can run on
+  the hub's machine (`ds-<service>-<project key>` in `ds.slice`), and the hub
+  used to stand a radio down while they went on running. Six rules.
+  **Memory is decided where it was already sampled**: at the *warning* level of
+  starvation (three of ten), on any board and with one radio live or two, the
+  watch asks for them to be stopped, and the starvation it counted starts again
+  (`recount` clears those votes and keeps throttling's), so a radio follows
+  only a board still short without them. With one radio the window counts for
+  the services alone and `radio.pressure` stays about two radios. **Only
+  starvation**: throttling is the hub's own cgroup at its own `MemoryHigh`, and
+  an `oom_kill` in the hub or Zigbee2MQTT is one the services'
+  `OOMScoreAdjust=800` would have answered first had any been left — both still
+  go straight to a radio, and the reasoning is written at the two places that
+  do it. **Starvation stands nothing down while they are being stopped**
+  (`servicesStopping`): the ask is not awaited, because an out-of-memory kill
+  must not wait behind a root script, and an ask that stopped nothing is not
+  repeated for half an hour. **The card is watched here**, every five minutes,
+  as the hub's own account sees it (`bavail`, `photos/space.ts`), against the
+  150 MB its next update needs. **What runs is read from the cgroup tree**
+  (`populated 1` under `ds.slice`), so no process is spawned and no privilege
+  needed, and a machine without that tree asks for nothing. **The reason goes
+  on disk before the request**, and `collect()` runs at start and on every card
+  look: the hub can be restarted while root is still stopping things (an
+  out-of-memory stand-down restarts it at once), and services stopped with
+  nothing said is the one outcome this exists to prevent. The record carries
+  the question's id, so one answer is said once. And **presence is the
+  capability**: `studioServices` is on `GET /hub` only where `enabled` says the
+  root script is installed. `docs/api.md` is canonical.
 - **A hub updates itself only where its home said it may, and only when
   nobody would notice** (`auto-update.ts`, `quiet-hours.ts`). It is **off on
   every hub until somebody with `hub.update` switches it on** — a hub a

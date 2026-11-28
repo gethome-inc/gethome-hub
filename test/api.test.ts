@@ -15,6 +15,7 @@ import { FavoritesService } from '../src/core/favorites.js';
 import { PermitJoinService } from '../src/core/permit-join.js';
 import { AiRunLog } from '../src/core/ai-runs.js';
 import { writeRadioStandDown } from '../src/core/radio.js';
+import type { StudioServicesStatus } from '../src/core/studio-services.js';
 import { MappingLibrary } from '../src/ai/library.js';
 import { aiRuns, settings as settingsTable } from '../src/db/schema.js';
 import { inArray } from 'drizzle-orm';
@@ -76,6 +77,8 @@ describe.skipIf(!handle)('hub API', () => {
   let dataDir: string;
   let ownerToken: string;
   let memberToken: string;
+  /** What the hub would say about gethome studio's services; `undefined` is a machine that cannot stop them. */
+  let studioStatus: StudioServicesStatus | undefined = {};
 
   const auth = (token: string) => ({ authorization: `Bearer ${token}` });
 
@@ -140,6 +143,7 @@ describe.skipIf(!handle)('hub API', () => {
       // No Zigbee adapter: the library still lists, stores and deletes, which
       // is the point — none of that needs a radio or a credential.
       mappings: new MappingLibrary({ db, settings, registry, log }),
+      studioServices: { describe: () => studioStatus },
     });
     await app.ready();
   });
@@ -2133,6 +2137,40 @@ describe.skipIf(!handle)('hub API', () => {
     expect(frame.radio).toMatchObject({ budget: 'one', canRunBoth: false, matter: false });
 
     socket.close();
+  });
+
+  /**
+   * gethome studio's services on the hub's machine: presence is the
+   * capability, and `stopped` is the last time the hub stopped them, kept until
+   * the next time. It rides in the same snapshot as `zigbee` and
+   * `radio`, so the health check and the frame an open app hears it from can
+   * never disagree.
+   */
+  it('says what it did with gethome studio’s services, on the health check and the socket alike', async () => {
+    const before = (await app.inject({ method: 'GET', url: '/api/v1/hub' })).json() as Record<string, unknown>;
+    expect(before.studioServices).toEqual({});
+
+    const { socket, waitFor } = await openSocket();
+    studioStatus = {
+      stopped: {
+        at: 1_764_400_000_000,
+        reason: 'card',
+        detail: 'the card had 120 MB free, less than the 150 MB the hub needs to update itself',
+        units: ['ds-weather-0123abcd'],
+      },
+    };
+    events.emit('hubStatusChanged');
+    const frame = await waitFor('hubStatus');
+    const health = (await app.inject({ method: 'GET', url: '/api/v1/hub' })).json() as Record<string, unknown>;
+    expect(health.studioServices).toEqual(studioStatus);
+    expect(frame.studioServices).toEqual(health.studioServices);
+    socket.close();
+
+    // A machine that cannot stop them says nothing about them at all.
+    studioStatus = undefined;
+    const without = (await app.inject({ method: 'GET', url: '/api/v1/hub' })).json() as Record<string, unknown>;
+    expect(without).not.toHaveProperty('studioServices');
+    studioStatus = {};
   });
 
   // The half a token cascade cannot do on its own. A socket authorizes once,
