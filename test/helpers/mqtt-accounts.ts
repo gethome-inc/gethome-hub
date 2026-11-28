@@ -214,16 +214,27 @@ export function runAccountsScript(
 
 /**
  * Stand in for `gethome-mqtt-accounts.path`: run the script whenever the hub
- * writes a request it has not seen, until stopped. Asynchronous, so a route
- * can be waiting on the answer while the script produces it.
+ * writes a request it has not seen, one run at a time, until stopped.
+ * Asynchronous, so a route can be waiting on the answer while the script
+ * produces it.
+ *
+ * **Stopping waits for a run already under way**, and the promise it returns
+ * is what says that run has ended. Clearing the timer only stops new runs:
+ * the script looks at the request once more before it leaves and goes round
+ * again for a revision it has not applied, so a run still finishing one
+ * test's request picks up whatever the next test writes and answers it. On a
+ * loaded full run that turned the API suite's 202 into a 201. Await it in
+ * every hook that stops a watcher, and before writing a request that nothing
+ * may answer.
  */
 export function watchForAccountRequests(
   m: BrokerMachine,
   env: Record<string, string> = {},
-): () => void {
+): () => Promise<void> {
   const request = path.join(m.data, 'mqtt-accounts', 'request');
   const reload = env.GETHOME_MQTT_BROKER_PID !== undefined;
-  let running = false;
+  // The run under way, settled once the script has exited, however it went.
+  let running: Promise<void> | undefined;
   let seen = '';
   const timer = setInterval(() => {
     if (running || !existsSync(request)) return;
@@ -235,17 +246,22 @@ export function watchForAccountRequests(
     }
     if (asked === seen) return;
     seen = asked;
-    running = true;
-    execFile(
-      'bash',
-      [MQTT_ACCOUNTS_SCRIPT, '--quiet', ...(reload ? [] : ['--no-reload'])],
-      { env: scriptEnv(m, env) },
-      () => {
-        running = false;
-      },
-    );
+    running = new Promise<void>((resolve) => {
+      execFile(
+        'bash',
+        [MQTT_ACCOUNTS_SCRIPT, '--quiet', ...(reload ? [] : ['--no-reload'])],
+        { env: scriptEnv(m, env) },
+        () => {
+          running = undefined;
+          resolve();
+        },
+      );
+    });
   }, 20);
-  return () => clearInterval(timer);
+  return async () => {
+    clearInterval(timer);
+    await running;
+  };
 }
 
 /** The usernames the password file holds, in order. */

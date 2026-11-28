@@ -98,7 +98,7 @@ describe.skipIf(!handle)('a broker account for each device, over the API', () =>
   let adapter: FakeMqttAdapter;
   let dataDir: string;
   let m: BrokerMachine;
-  let stopWatching: (() => void) | undefined;
+  let stopWatching: (() => Promise<void>) | undefined;
   let ownerToken: string;
   let memberToken: string;
   let guestToken: string;
@@ -224,7 +224,11 @@ describe.skipIf(!handle)('a broker account for each device, over the API', () =>
   });
 
   afterEach(async () => {
-    stopWatching?.();
+    // Every test shares one machine, so a run still finishing this test's
+    // request would answer the next test's: the script looks at the request
+    // again before it leaves. Waited for here, it is over before that test
+    // starts.
+    await stopWatching?.();
     stopWatching = undefined;
     await db.delete(mqttDeviceAccounts);
     for (const device of registry.listDevices()) await registry.removeDevice(device.id);
@@ -462,7 +466,8 @@ describe.skipIf(!handle)('a broker account for each device, over the API', () =>
   });
 
   it('answers 202 with the account when the root script has not answered yet', async () => {
-    stopWatching?.();
+    // Nothing may answer from here: no new run, and none already under way.
+    await stopWatching?.();
     stopWatching = undefined;
     const response = await mint(ownerToken, { deviceId: 'desk-light-x7k2q9' });
     expect(response.statusCode).toBe(202);
