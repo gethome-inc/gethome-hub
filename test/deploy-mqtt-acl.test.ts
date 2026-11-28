@@ -115,7 +115,7 @@ describe.skipIf(!broker || !passwdTool)('the MQTT ACL install.sh writes', () => 
   let store: TestDb | null = null;
   let events: HubEventBus;
   let accounts: MqttDeviceAccounts;
-  let stopWatching: (() => void) | undefined;
+  let stopWatching: (() => Promise<void>) | undefined;
   let anna: { id: string; name: string };
 
   beforeAll(async () => {
@@ -197,7 +197,8 @@ describe.skipIf(!broker || !passwdTool)('the MQTT ACL install.sh writes', () => 
   }, 30_000);
 
   afterAll(async () => {
-    stopWatching?.();
+    // Before the broker goes: a run under way still signals it by its pid.
+    await stopWatching?.();
     accounts?.stop();
     for (const client of clients) await client.endAsync(true).catch(() => undefined);
     process?.kill();

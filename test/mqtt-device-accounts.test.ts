@@ -119,7 +119,7 @@ describe.skipIf(!handle)('the hub’s list, applied by the root script', () => {
   let m: BrokerMachine;
   let accounts: MqttDeviceAccounts;
   let events: HubEventBus;
-  let stopWatching: (() => void) | undefined;
+  let stopWatching: (() => Promise<void>) | undefined;
   let anna: { id: string; name: string };
 
   const service = (overrides: { applyWaitMs?: number; revokeSettleMs?: number } = {}) =>
@@ -143,8 +143,8 @@ describe.skipIf(!handle)('the hub’s list, applied by the root script', () => {
     stopWatching = watchForAccountRequests(m);
   });
 
-  afterEach(() => {
-    stopWatching?.();
+  afterEach(async () => {
+    await stopWatching?.();
     stopWatching = undefined;
     accounts.stop();
   });
@@ -319,7 +319,7 @@ describe.skipIf(!handle)('the hub’s list, applied by the root script', () => {
   });
 
   it('answers pending, and keeps the account, when nothing applied the list in time', async () => {
-    stopWatching?.();
+    await stopWatching?.();
     stopWatching = undefined;
     accounts = service({ applyWaitMs: 150 });
     const outcome = await accounts.mint({ deviceId: 'desk-light-x7k2q9', member: anna });
@@ -424,7 +424,7 @@ describe.skipIf(!handle)('the hub’s list, applied by the root script', () => {
       await accounts.mint({ deviceId: 'desk-light-x7k2q9', member: anna });
       await accounts.mint({ deviceId: 'other-board-aa11bb', member: anna });
       // A removal whose reload never ran: the row is gone, the hub stopped.
-      stopWatching?.();
+      await stopWatching?.();
       await db.delete(mqttDeviceAccounts);
       expect(passwdUsers(m)).toHaveLength(4);
 
