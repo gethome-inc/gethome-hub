@@ -910,7 +910,7 @@ The full contract — the installer's marker vocabulary, the radio budget,
 Zigbee detection, memory limits and cgroups, mosquitto's two accounts, Wi-Fi
 power save and reachability, mDNS, bundles, versioning and rollback — is in
 `deploy/CLAUDE.md`, which loads when you work under `deploy/`. Read it before
-touching anything there. Seven of its rules have a `src/` half and bind code
+touching anything there. Eight of its rules have a `src/` half and bind code
 outside `deploy/`, so they stay here:
 
 - **`install.sh`'s `@@…@@` markers are a wire protocol.** The Mac app, gethome studio,
@@ -977,6 +977,17 @@ outside `deploy/`, so they stay here:
   (`test/deploy-wifi.test.ts` holds them together), and the keep-alive takes a
   line only if it is exactly a link-local address and a MAC, because the hub's
   user writes it and root reads it.
+- **The hub asks for gethome studio's services to be stopped the same way.**
+  Studio's units on the hub's machine (`ds-<service>-<project key>`, in
+  `ds.slice`) go before anything of the hub's own: `radio-pressure.ts` stops
+  them at the *warning* level of starvation before a radio, and
+  `src/core/studio-services.ts` when the card has less than the 150 MB the next
+  update needs. The hub writes an id into `<data>/studio-services/` and
+  `deploy/studio-services.sh` stops them as root with `systemctl disable --now`.
+  What runs is read from the cgroup tree, never by spawning `systemctl`; the
+  name check is one pattern (`STUDIO_UNIT`, mirrored in the script); and
+  `studioServices` on `GET /hub` is present only where `enabled` says the root
+  script is installed — a hub that cannot stop them never says it would.
 - **A migration has to be readable by the build before it.** The hub migrates
   at boot (`src/index.ts`), which is *before* the health check that decides
   whether the new build is any good — so by the time `install.sh` rolls back,

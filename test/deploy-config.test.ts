@@ -943,6 +943,108 @@ describe('deploy/install.sh', () => {
   });
 
   /**
+   * The two units behind "stop gethome studio's services before the hub gives
+   * anything of its own away" — the update pair's shape again. The hub writes
+   * `<data>/studio-services/request`; the path unit starts a root oneshot that
+   * stops the running ones and writes which back.
+   */
+  describe('the units that stop gethome studio’s services', () => {
+    const units = installer.slice(
+      installer.indexOf('manage_studio_services() {'),
+      installer.indexOf('STUDIO_SERVICES_UNITS=""'),
+    );
+    const servicesPath = unitBody('gethome-studio-services.path');
+    const servicesUnit = unitBody('gethome-studio-services.service');
+    const script = readFileSync(path.join(repoRoot, 'deploy', 'studio-services.sh'), 'utf8');
+
+    it('watches the file the hub actually writes', () => {
+      // `src/core/studio-services.ts` writes `<data>/studio-services/request`.
+      expect(units).toMatch(/local services_dir="\$\{DATA_DIR\}\/studio-services"/);
+      expect(servicesPath).toMatch(/^PathModified=\$\{services_dir\}\/request$/m);
+      expect(servicesPath).toMatch(/^Unit=gethome-studio-services\.service$/m);
+    });
+
+    it('never runs the service at boot, never parks it, and enables the path unit that starts it', () => {
+      expect(servicesUnit).not.toMatch(/^\[Install\]$/m);
+      expect(installer).not.toMatch(/systemctl enable[^\n]*gethome-studio-services\.service/);
+      expect(installer).toMatch(/systemctl enable --now gethome-studio-services\.path/);
+      // In [Unit], where systemd reads it: a refusal to start parks the path
+      // unit too, and a hub that can no longer stop a service gives up a radio.
+      const unitSection = servicesUnit.slice(servicesUnit.indexOf('[Unit]'), servicesUnit.indexOf('[Service]'));
+      expect(unitSection).toMatch(/^StartLimitIntervalSec=0$/m);
+      expect(servicesUnit).toMatch(/^ExecStart=\$\{helper\} --quiet$/m);
+      expect(servicesUnit).toMatch(/^Environment=GETHOME_USER=\$\{SERVICE_USER\}$/m);
+      expect(units).toContain('"$HUB_DIR/deploy/studio-services.sh"');
+    });
+
+    it('times the root script out before the hub stops waiting for it', () => {
+      // The hub waits 200 s for an answer, so one can only arrive later across
+      // a restart — which the hub collects at start. Longer here and an answer
+      // could land on a hub that had already given up, with nothing said.
+      const timeout = /^TimeoutStartSec=(\d+)$/m.exec(servicesUnit);
+      expect(timeout).not.toBeNull();
+      const hub = readFileSync(path.join(repoRoot, 'src', 'core', 'studio-services.ts'), 'utf8');
+      const wait = /^const ANSWER_WAIT_MS = ([\d_]+);$/m.exec(hub);
+      expect(wait).not.toBeNull();
+      expect(Number(timeout![1]) * 1000).toBeLessThan(Number(wait![1]!.replace(/_/g, '')));
+      // And the script bounds its own wait for the stops below the unit's
+      // timeout, so its answer is written before systemd would kill it.
+      const stopWait = /^STOP_WAIT="\$\{GETHOME_STUDIO_STOP_WAIT:-(\d+)\}"$/m.exec(script);
+      expect(stopWait).not.toBeNull();
+      expect(Number(stopWait![1])).toBeLessThan(Number(timeout![1]));
+    });
+
+    it('writes inside the hub’s directory only as the hub’s account, and the capability last', () => {
+      for (const line of units.split('\n')) {
+        if (!/\$SUDO\b/.test(line) || !/services_dir/.test(line)) continue;
+        expect(line.trim(), line).toMatch(/^\$SUDO chown -R "\$SERVICE_USER:\$SERVICE_USER" /);
+      }
+      expect(units).toMatch(/as_service_user mkdir -p "\$services_dir"/);
+      expect(units).toMatch(/as_service_user chmod 0750 "\$services_dir"/);
+      // Taken away first and written back only once the units are, so a hub
+      // whose script could not be installed never says it can stop anything.
+      const off = units.indexOf('as_service_user rm -f "$services_dir/enabled"');
+      const install = units.indexOf('"$HUB_DIR/deploy/studio-services.sh"');
+      const on = units.indexOf('as_service_user touch "$services_dir/enabled"');
+      expect(off).toBeGreaterThan(0);
+      expect(install).toBeGreaterThan(off);
+      expect(on).toBeGreaterThan(units.indexOf('gethome-studio-services.service >/dev/null <<UNIT'));
+    });
+
+    it('has a root script that never fails its unit, and touches the hub’s files only as the hub', () => {
+      expect(script.trimEnd().split('\n').at(-1)).toBe('exit 0');
+      expect(script).not.toMatch(/^exit [1-9]/m);
+      expect(script).not.toMatch(/^set -[a-z]*e/m);
+      for (const line of script.split('\n')) {
+        if (line.trim().startsWith('#')) continue;
+        expect(line, line).not.toMatch(/\b(chown|chmod|chgrp)\b/);
+        if (/(REQUEST|RESULT_FILE)/.test(line) && /\b(cat|test|mkdir)\b/.test(line)) {
+          expect(line, line).toMatch(/as_hub/);
+        }
+      }
+      // What it stops is asked of systemd and checked twice — the name's shape
+      // and the slice — and nothing in the request reaches systemctl.
+      expect(script).toContain('[[ "$1" =~ ^ds-[a-z0-9][a-z0-9-]{0,62}$ ]]');
+      expect(script).toMatch(/^SLICE="ds\.slice"$/m);
+      expect(script).toMatch(/systemctl disable --now --no-block "\$1" >\/dev\/null 2>&1 \\\n\s*\|\| systemctl stop --no-block "\$1"/);
+    });
+
+    it('checks a name exactly as the hub does', () => {
+      // Two copies of one pattern, in two languages: the hub reads back only
+      // what the script would have stopped.
+      const hub = readFileSync(path.join(repoRoot, 'src', 'core', 'studio-services.ts'), 'utf8');
+      expect(hub).toContain('export const STUDIO_UNIT = /^ds-[a-z0-9][a-z0-9-]{0,62}$/;');
+      expect(script).toContain('^ds-[a-z0-9][a-z0-9-]{0,62}$');
+    });
+
+    it('is taken off the machine with the hub', () => {
+      const hubctl = readFileSync(path.join(repoRoot, 'deploy', 'gethome-hubctl'), 'utf8');
+      expect(hubctl).toContain('gethome-studio-services.path');
+      expect(hubctl).toContain('/usr/local/lib/gethome-studio-services.sh');
+    });
+  });
+
+  /**
    * The pairing code lives in `<data>/pairing-code`, a name in the hub account's
    * own directory, and the installer prints it into output that lands in the
    * hub-readable update log. Read by root through that path, a link the account

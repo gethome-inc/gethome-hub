@@ -44,6 +44,19 @@ import {
  * once is supposed to cost memory. A trip needs the board to be in trouble
  * across most of a five-minute window, which is the difference between a busy
  * afternoon and a board that cannot do this.
+ *
+ * **gethome studio's services go before a radio.** A hub's machine can also
+ * run gethome studio's services (`studio-services.ts`), and a board
+ * short of memory because of them used to lose a radio while they went on
+ * running. So when free memory is gone at the *warning* level and any of them
+ * is running, the hub stops them first — on any board, and whatever is live —
+ * and the starvation it had counted starts again: a radio is handed back only
+ * if the board is still short after they have gone. Only starvation, though,
+ * because it is the one signal a service can cause and stopping one can cure:
+ * throttling is the hub's own cgroup at its own `MemoryHigh`, which is the
+ * hub's size and nobody else's, and an `oom_kill` in the hub or Zigbee2MQTT is
+ * one the services' `OOMScoreAdjust=800` would have taken first had any been
+ * left to take — see the two places those still go straight to a radio.
  */
 
 /** How often the counters are read. Two file reads; nothing measurable. */
@@ -198,6 +211,14 @@ export interface RadioPressureDeps {
   onPressure?: (pressure: MemoryPressure | undefined) => void;
   read?: ReadMemory;
   /**
+   * gethome studio's services on this machine, which go before any radio.
+   *
+   * Structurally typed so this module imports nothing of the services' own,
+   * and optional so a hub that cannot stop them — or a suite about radios —
+   * is watched exactly as it always was.
+   */
+  studioServices?: StudioServicesControl;
+  /**
    * This boot, as the kernel names it. Injectable for the same reason `read`
    * is: the real one lives at an absolute path that does not exist on the Mac
    * most of this is written on, and a reboot is the main evidence the retry
@@ -206,6 +227,14 @@ export interface RadioPressureDeps {
   bootId?: () => string | undefined;
   intervalMs?: number;
   settleMs?: number;
+}
+
+/** What the watch needs of gethome studio's services: whether any run, and stopping them. */
+export interface StudioServicesControl {
+  /** Studio's services running on this machine now; empty where there are none or the hub cannot stop them. */
+  running(): readonly string[];
+  /** Stop them, saying why; resolves with the units stopped and never rejects. */
+  stopServices(reason: 'memory', detail: string): Promise<readonly string[]>;
 }
 
 export interface RadioPressureWatch {
@@ -319,6 +348,19 @@ interface Verdict {
   starved: boolean;
 }
 
+/**
+ * What the window is counting for. Two live radios, as it always was — or,
+ * with one, only gethome studio's services, which are then the only thing a
+ * starved board can be given back.
+ */
+type Watching = 'radios' | 'services';
+
+/**
+ * How long one round of asking for Studio's services to be stopped holds,
+ * when it stopped nothing, before a board that is still starved asks again.
+ */
+const SERVICES_RETRY_MS = 30 * 60_000;
+
 export function createRadioPressureWatch(deps: RadioPressureDeps): RadioPressureWatch {
   const read = deps.read ?? readSystemMemory;
   const intervalMs = deps.intervalMs ?? SAMPLE_MS;
@@ -339,11 +381,61 @@ export function createRadioPressureWatch(deps: RadioPressureDeps): RadioPressure
    * wakes and this process is restarted out from under whatever runs next.
    */
   let acted = false;
+  /** What the window is counting for; it starts again whenever that changes. */
+  let watching: Watching | undefined;
+  /**
+   * Studio's services are being stopped at this watch's asking, right now.
+   *
+   * While they are, starvation stands nothing down: what the window counted is
+   * a board with the services still on it, and handing a radio back in the
+   * seconds before they go would be giving away the hub's own for theirs.
+   */
+  let servicesStopping = false;
+  /**
+   * When this round of starvation last asked and got nothing stopped, so a
+   * board that stays short does not start the root script every thirty
+   * seconds. Cleared when the board recovers, and when asking did stop some —
+   * a service somebody starts again on a board still short is stopped again.
+   */
+  let servicesAskedAt: number | undefined;
 
-  const forget = (): void => {
-    previous = undefined;
-    window = [];
-    report(undefined);
+  /**
+   * Studio's services are gone, so the starvation counted with them on the
+   * board starts again — a radio is handed back only if six of the next ten
+   * checks are still short. Throttling keeps its votes: it is the hub's own
+   * cgroup at its own ceiling, which stopping somebody else's service changes
+   * not at all.
+   */
+  const recount = (): void => {
+    window = window.map((verdict) => ({ ...verdict, starved: false }));
+  };
+
+  /**
+   * Ask for Studio's services to be stopped, once, if any are running.
+   *
+   * Not awaited: the root script can take seconds on a starved board, and
+   * everything else this watch does — an out-of-memory kill, throttling — must
+   * not wait behind it. `servicesStopping` holds starvation back meanwhile.
+   */
+  const askServices = (starvations: number): void => {
+    const services = deps.studioServices;
+    if (services === undefined || servicesStopping) return;
+    if (servicesAskedAt !== undefined && Date.now() - servicesAskedAt < SERVICES_RETRY_MS) return;
+    if (services.running().length === 0) return;
+    servicesStopping = true;
+    servicesAskedAt = Date.now();
+    const detail = `this board had almost no free memory left in ${starvations} of the last ${WINDOW} checks`;
+    void services.stopServices('memory', detail).then(
+      (stopped) => {
+        servicesStopping = false;
+        if (stopped.length === 0) return;
+        servicesAskedAt = undefined;
+        recount();
+      },
+      () => {
+        servicesStopping = false;
+      },
+    );
   };
 
   /** Say it once, and say when it stops. */
@@ -426,33 +518,52 @@ export function createRadioPressureWatch(deps: RadioPressureDeps): RadioPressure
     const live = deps.radiosLive();
 
     // ── One radio running ────────────────────────────────────────────────
-    // Nothing to watch and possibly something to give back. This is the only
-    // path that can restore, and it is deliberately behind the same settle
-    // window as the sampling: a restart two seconds into a boot races the
-    // detector's own boot run for no gain, and the whole point of riding a
-    // reboot is that the owner is already expecting the hub to be starting.
-    if (!live.zigbee || !live.matter) {
-      forget();
-      if (Date.now() - startedAt < settleMs) return;
-      if (deps.busy?.() === true) return;
-      const record = readRadioStandDown(deps.dataDir);
-      if (
-        // Nothing to give back on a board measured for two. A record can reach
-        // one — an SD card moved into a bigger Pi carries it along — and there
-        // it is history rather than a debt: `auto` already runs both radios, so
-        // "trying both again" would restart the hub and write an activity row
-        // about undoing something that is not being done.
-        overCommitted &&
-        readRadioMode(deps.dataDir) !== 'both' &&
-        shouldRestoreBoth(record, { bootId: bootId() })
-      ) {
-        await restore(record!);
+    // No radio to watch and possibly one to give back. This is the only path
+    // that can restore, and it is deliberately behind the same settle window
+    // as the sampling: a restart two seconds into a boot races the detector's
+    // own boot run for no gain, and the whole point of riding a reboot is that
+    // the owner is already expecting the hub to be starting.
+    const twoRadios = live.zigbee && live.matter;
+    const settled = Date.now() - startedAt >= settleMs;
+    if (!twoRadios) {
+      report(undefined);
+      if (settled && deps.busy?.() !== true) {
+        const record = readRadioStandDown(deps.dataDir);
+        if (
+          // Nothing to give back on a board measured for two. A record can
+          // reach one — an SD card moved into a bigger Pi carries it along —
+          // and there it is history rather than a debt: `auto` already runs
+          // both radios, so "trying both again" would restart the hub and write
+          // an activity row about undoing something that is not being done.
+          overCommitted &&
+          readRadioMode(deps.dataDir) !== 'both' &&
+          shouldRestoreBoth(record, { bootId: bootId() })
+        ) {
+          await restore(record!);
+          return;
+        }
       }
-      return;
     }
 
-    // ── Two radios running ───────────────────────────────────────────────
-    if (Date.now() - startedAt < settleMs) return;
+    // ── What the window is counting for ──────────────────────────────────
+    // Two live radios, as it always was. With one, there is still something a
+    // starved board can be given back while Studio's services run on it — so
+    // the window counts for them alone, and says nothing about radios. It
+    // starts again whenever that changes, because a window counted for one
+    // arrangement says nothing about the next: a second radio arriving starts
+    // a fresh five minutes, exactly as it did before there were services.
+    const next: Watching | undefined = twoRadios
+      ? 'radios'
+      : (deps.studioServices?.running().length ?? 0) > 0
+        ? 'services'
+        : undefined;
+    if (next !== watching) {
+      watching = next;
+      previous = undefined;
+      window = [];
+      servicesAskedAt = undefined;
+    }
+    if (watching === undefined || !settled) return;
 
     const sample = read();
     const before = previous;
@@ -463,10 +574,22 @@ export function createRadioPressureWatch(deps: RadioPressureDeps): RadioPressure
     if (before === undefined) return;
 
     if (
+      watching === 'radios' &&
       sample.oomKills !== undefined &&
       before.oomKills !== undefined &&
       sample.oomKills > before.oomKills
     ) {
+      // **Straight to a radio, whatever of Studio's is running.** Each of its
+      // units here carries `OOMScoreAdjust=800` against Zigbee2MQTT's 500
+      // and the hub's -500, so when the machine as a whole runs out the kernel
+      // takes a service first. A kill counted in the hub's own cgroup means
+      // there was no service left to take — a service outranks the hub
+      // whatever their sizes — and one in Zigbee2MQTT's is its own
+      // `MemoryMax`, which nothing outside its cgroup changes, unless it had
+      // grown larger than a service by three tenths of memory and swap
+      // together. Either way something has already gone, and stopping a
+      // service here would cost somebody their service and the hub a second
+      // kill before the radio that would have prevented it.
       const detail = 'the operating system had to kill something in this hub to free memory';
       report({ since: Date.now(), detail, willStandDown: overCommitted });
       if (overCommitted) await standDown('out-of-memory', detail);
@@ -489,26 +612,52 @@ export function createRadioPressureWatch(deps: RadioPressureDeps): RadioPressure
 
     const throttles = window.filter((entry) => entry.throttled).length;
     const starvations = window.filter((entry) => entry.starved).length;
+
+    // ── gethome studio's services go first ───────────────────────────────
+    // At the *warning* level, on any board and whatever is live, because they
+    // are the one thing here that is somebody else's: the hub stops them
+    // before it gives up anything of its own. Starvation only — see the
+    // module's header for why throttling and a kill are not theirs to answer.
+    if (starvations >= WARN_AT) askServices(starvations);
+    else if (!servicesStopping) servicesAskedAt = undefined;
+
+    // One radio: the services were the whole of what could be given back, and
+    // `radio.pressure` stays what it always was — about two radios.
+    if (watching === 'services') return;
+
     const worst = Math.max(throttles, starvations);
     if (worst < WARN_AT) {
       report(undefined);
       return;
     }
 
-    const detail =
-      throttles >= starvations
-        ? `the hub was held at its memory limit in ${throttles} of the last ${WINDOW} checks`
-        : `this board had almost no free memory left in ${starvations} of the last ${WINDOW} checks`;
+    const throttleDetail = `the hub was held at its memory limit in ${throttles} of the last ${WINDOW} checks`;
+    const starvedDetail = `this board had almost no free memory left in ${starvations} of the last ${WINDOW} checks`;
+    const detail = throttles >= starvations ? throttleDetail : starvedDetail;
+    // What may hand a radio back. Throttling always; starvation only while
+    // Studio's services are not being stopped for it — once they have gone,
+    // `recount` has it start again, so a radio follows only a board still
+    // short without them.
+    const throttleTrips = throttles >= TRIP_AT;
+    const starvationTrips = !servicesStopping && starvations >= TRIP_AT;
+    const tripped =
+      throttleTrips && starvationTrips
+        ? detail
+        : throttleTrips
+          ? throttleDetail
+          : starvationTrips
+            ? starvedDetail
+            : undefined;
     // Said on every board, acted on only where there is something to hand
     // back. A Pi 5 under real memory pressure is a person's problem to look
     // at; taking a radio off it would be the hub making a working home worse.
     report({
       since: pressure?.since ?? Date.now(),
       detail,
-      willStandDown: overCommitted && worst >= TRIP_AT,
+      willStandDown: overCommitted && tripped !== undefined,
     });
-    if (overCommitted && worst >= TRIP_AT) {
-      await standDown('memory-pressure', detail);
+    if (overCommitted && tripped !== undefined) {
+      await standDown('memory-pressure', tripped);
     }
   };
 

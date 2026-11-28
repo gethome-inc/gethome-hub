@@ -32,7 +32,7 @@ API keys, and every conversation with the hub's assistant or automations agent.
 
 | Route | Answer |
 |---|---|
-| `GET /api/v1/hub` | no credential needed; name, version, capabilities (`apiKeys`, `history`, `portraits`, `zigbee`, `radio`, …) |
+| `GET /api/v1/hub` | no credential needed; name, version, capabilities (`apiKeys`, `history`, `portraits`, `zigbee`, `radio`, `studioServices`, …) |
 | `GET /api/v1/me` | who the key acts as and what it may do: `{id, name, role, permissions, isOwner, apiKey: {id, name, control, permissions, state, expiresAt}}` |
 | `GET /api/v1/home` | `{id, name}` |
 | `GET /api/v1/rooms` | `[{id, name, zoneId, icon, accent, sortOrder}]` |

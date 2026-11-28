@@ -81,6 +81,7 @@ import { automationShape, describeAutomation } from '../automations/summarize.js
 import { automationDevices, automationRoom } from '../automations/scope.js';
 import type { AutomationHomeView } from '../automations/targets.js';
 import type { MemoryPressure } from '../core/radio-pressure.js';
+import type { StudioServicesStatus } from '../core/studio-services.js';
 import { recordRadioChoice, RADIO_MODES, writeRadioMode, type RadioBudget, type RadioMode } from '../core/radio.js';
 import { createAutoUpdater, type AutoUpdater } from '../core/auto-update.js';
 import {
@@ -254,6 +255,12 @@ export interface ApiDeps {
    * half, which only exists in the process doing the watching.
    */
   radioPressure?: { pressure(): MemoryPressure | undefined };
+  /**
+   * gethome studio's services on this machine, for the `studioServices` block
+   * on `GET /hub` and the `hubStatus` frame. Structurally typed and optional
+   * for the reasons `radioPressure` is; absent, the block is absent.
+   */
+  studioServices?: { describe(): StudioServicesStatus | undefined };
   /**
    * How long a Wi-Fi network change waits for the root script before it
    * answers `202` instead of the outcome. Optional so a suite can make it short
@@ -1079,7 +1086,10 @@ export async function buildServer(deps: ApiDeps): Promise<FastifyInstance> {
     // `zigbee` and `radio` are additive, and are the same two blocks the
     // `hubStatus` WebSocket frame pushes when they change — one snapshot,
     // taken in one place, so a client cannot be told two different things
-    // depending on which arrived first.
+    // depending on which arrived first. `matter` and `studioServices` ride in
+    // the same snapshot for the same reason, and `studioServices`' presence is
+    // the capability: this hub stops gethome studio's services on its machine
+    // before its own radios, and when its card runs low.
     ...hubStatus.snapshot(),
   }));
 
