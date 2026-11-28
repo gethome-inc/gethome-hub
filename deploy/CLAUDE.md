@@ -545,10 +545,17 @@ in `deploy/install.sh` must stay accurate.
   hold a radio back for the whole wait. **Everything in `<data>/studio-services/`
   is the hub account's** (`as_hub`, the Wi-Fi bullet's rule), the script
   **always exits 0**, the service is **never enabled** and carries
-  `StartLimitIntervalSec=0`. And **`TimeoutStartSec=180` is below the hub's
-  200-second wait** (a test compares the two), so an answer can only arrive
-  after the hub gave up across a restart — which the hub collects at start,
-  under the reason it wrote down *before* the request. `enabled` is the
+  `StartLimitIntervalSec=0`. **Every stop is asked for before any is waited
+  on** (`--no-block`), and the wait ends at `STOP_WAIT` (120 s) from the
+  script's start: systemd gives a service ninety seconds before it kills it, so
+  stopped one after another three stubborn services would outlast the unit and
+  the script would die without an answer, which the hub reads as nothing
+  stopped. A unit still `deactivating` at that point is reported as stopped —
+  its stop is systemd's job by then, finished with SIGKILL. And
+  **`STOP_WAIT` < `TimeoutStartSec=180` < the hub's 200-second wait** (a test
+  compares all three), so an answer can only arrive after the hub gave up
+  across a restart — which the hub collects at start, under the reason it
+  wrote down *before* the request. `enabled` is the
   capability, touched once the units are written; without it `GET /hub`
   carries no `studioServices` block and the hub asks for nothing.
   `test/deploy-studio-services.test.ts` runs the real script against a fake

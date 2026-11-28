@@ -24,9 +24,11 @@ export interface Unit {
  * A systemctl that keeps its units in a tab-separated file and answers the
  * handful of questions the script asks, the way systemctl answers them: a
  * `list-units` pattern is a glob and `--state=` a comma-separated list, and
- * `is-active` exits 0 only for an active unit. Every call is recorded one
- * argument per line. `FAKE_DISABLE_FAILS` and `FAKE_WONT_STOP` name units
- * whose `disable` is refused and that will not stop at all.
+ * `show -p` answers the one property asked for. Every call is recorded one
+ * argument per line. `FAKE_DISABLE_FAILS` names units whose `disable` is
+ * refused, `FAKE_WONT_STOP` units whose stop is refused outright, and
+ * `FAKE_SLOW_STOP` units that go on stopping — `deactivating` — for as long as
+ * anybody waits, like a service holding out against SIGTERM.
  */
 export const FAKE_SYSTEMCTL = `#!/usr/bin/env bash
 state="$FAKE_SYSTEMD_DIR/units"
@@ -55,16 +57,26 @@ case "$1" in
       printf '%s loaded %s running A service\\n' "$unit" "$active"
     done < "$state" ;;
   show)
+    prop=""; prev=""
+    for arg in "$@"; do
+      [ "$prev" = "-p" ] && prop="$arg"
+      prev="$arg"
+    done
     while IFS="$tab" read -r unit slice active enabled; do
-      [ "$unit" = "$last" ] && printf '%s\\n' "$slice"
+      [ "$unit" = "$last" ] || continue
+      case "$prop" in
+        Slice) printf '%s\\n' "$slice" ;;
+        ActiveState) printf '%s\\n' "$active" ;;
+      esac
     done < "$state" ;;
   disable)
     case " $FAKE_DISABLE_FAILS " in *" $last "*) echo "Failed to disable unit: Access denied" >&2; exit 1 ;; esac
     set_field "$last" 4 no
-    case " $FAKE_WONT_STOP " in *" $last "*) ;; *) set_field "$last" 3 inactive ;; esac ;;
+    case " $FAKE_WONT_STOP " in *" $last "*) echo "Failed to stop $last: Operation refused" >&2; exit 1 ;; esac
+    case " $FAKE_SLOW_STOP " in *" $last "*) set_field "$last" 3 deactivating ;; *) set_field "$last" 3 inactive ;; esac ;;
   stop)
     case " $FAKE_WONT_STOP " in *" $last "*) exit 1 ;; esac
-    set_field "$last" 3 inactive ;;
+    case " $FAKE_SLOW_STOP " in *" $last "*) set_field "$last" 3 deactivating ;; *) set_field "$last" 3 inactive ;; esac ;;
   is-active)
     while IFS="$tab" read -r unit slice active enabled; do
       if [ "$unit" = "$last" ]; then
@@ -112,6 +124,9 @@ function scriptEnv(m: Machine, env: Record<string, string>): NodeJS.ProcessEnv {
     // `systemctl` must be the fake or nothing at all — never the real one on a
     // developer's Linux machine, where it would stop their own services.
     PATH: `${m.bin}:/usr/bin:/bin`,
+    // A unit that is slow to stop is waited for this long rather than the two
+    // minutes a hub waits; one that stops at once is not waited for at all.
+    GETHOME_STUDIO_STOP_WAIT: '2',
     ...env,
   };
 }

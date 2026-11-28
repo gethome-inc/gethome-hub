@@ -3060,9 +3060,10 @@ UNIT
   # it never runs at boot with nothing asked of it. No start limit, for the
   # device accounts' reason: a refusal to start parks the path unit too, and a
   # hub that can no longer stop a service is one that gives up a radio instead.
-  # Three minutes is room for several services to stop and for one that has to
-  # be killed after systemd's own ninety seconds; the hub waits a little longer
-  # than that for the answer, so an answer never arrives after it stops waiting.
+  # Three minutes, against the script's own two: it asks for every stop at once
+  # and waits for them for two minutes at most, so its answer is written before
+  # systemd would kill it however long the services hold out. The hub waits a
+  # little longer than three, so an answer never arrives after it gives up.
   $SUDO tee /etc/systemd/system/gethome-studio-services.service >/dev/null <<UNIT
 [Unit]
 Description=Stop gethome studio's services for the gethome hub

@@ -92,9 +92,38 @@ describe('stopping gethome studio’s services', () => {
     }
     const disables = callsOf(m).filter((call) => call[0] === 'disable');
     expect(disables).toEqual([
-      ['disable', '--now', 'ds-weather-0123abcd.service'],
-      ['disable', '--now', 'ds-counter-89abcdef.service'],
+      ['disable', '--now', '--no-block', 'ds-weather-0123abcd.service'],
+      ['disable', '--now', '--no-block', 'ds-counter-89abcdef.service'],
     ]);
+  });
+
+  /**
+   * systemd gives a service ninety seconds to stop before it kills it, and the
+   * unit this runs in has three minutes. Stopped one after another, three
+   * services holding out against SIGTERM would outlast it, and systemd would
+   * kill this script before it wrote an answer — leaving the hub to say
+   * nothing about services it had in fact stopped. So every stop is asked for
+   * before any is waited on, and the wait has a bound of its own.
+   */
+  it('asks for every stop before it waits for any, and answers inside its own bound', () => {
+    const slow = ['ds-slow-0123abcd', 'ds-slower-0123abcd', 'ds-slowest-0123abcd'];
+    const m = machine(slow.map((name) => studio(name)));
+    ask(m);
+    const started = Date.now();
+    expect(run(m, { FAKE_SLOW_STOP: slow.map((name) => `${name}.service`).join(' ') })).toBe(0);
+    // Two seconds' wait in the suite, two minutes on a hub: one bound for the
+    // whole pass, not one per unit.
+    expect(Date.now() - started).toBeLessThan(8_000);
+
+    const calls = callsOf(m);
+    const lastRequest = calls.findLastIndex((call) => call[0] === 'disable');
+    const firstLook = calls.findIndex((call) => call[0] === 'show' && call.includes('ActiveState'));
+    expect(lastRequest).toBeGreaterThan(-1);
+    expect(firstLook).toBeGreaterThan(lastRequest);
+
+    // Still on their way down at the deadline: a stop that is systemd's job by
+    // then, which systemd finishes with SIGKILL — so they are reported.
+    expect(stoppedIn(answer(m)).sort()).toEqual([...slow].sort());
   });
 
   it('stops one caught restarting, too — it would be back in a moment', () => {
@@ -109,7 +138,7 @@ describe('stopping gethome studio’s services', () => {
     ask(m);
     run(m, { FAKE_DISABLE_FAILS: 'ds-weather-0123abcd.service' });
     expect(stoppedIn(answer(m))).toEqual(['ds-weather-0123abcd']);
-    expect(callsOf(m).some((call) => call[0] === 'stop' && call[1] === 'ds-weather-0123abcd.service')).toBe(true);
+    expect(callsOf(m).some((call) => call[0] === 'stop' && call.at(-1) === 'ds-weather-0123abcd.service')).toBe(true);
   });
 
   it('never reports a unit that would not stop as stopped', () => {

@@ -73,6 +73,15 @@ SERVICES_DIR="$DATA_DIR/studio-services"
 REQUEST="$SERVICES_DIR/request"
 RESULT_FILE="$SERVICES_DIR/result"
 
+# How long the stops are waited for, at most, counted from the moment this
+# script starts. systemd gives a service ninety seconds to stop by default and
+# then kills it, so this covers one that ignores SIGTERM — and it stays well
+# inside the unit's TimeoutStartSec=180, so the answer is always written before
+# systemd would kill this script, whatever the services do.
+STOP_WAIT="${GETHOME_STUDIO_STOP_WAIT:-120}"
+[[ "$STOP_WAIT" =~ ^[0-9]+$ ]] || STOP_WAIT=120
+DEADLINE=$((SECONDS + STOP_WAIT))
+
 QUIET=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -145,16 +154,32 @@ candidates() {
     --plain --no-legend --no-pager 'ds-*.service' 2>/dev/null | awk '{ print $1 }'
 }
 
-# Disabled and stopped, or plainly stopped where disabling is refused, then
-# asked whether it took: a unit that is still active afterwards was not
-# stopped, and is not reported as stopped.
-stop_one() {
-  systemctl disable --now "$1" >/dev/null 2>&1 || systemctl stop "$1" >/dev/null 2>&1 || true
-  ! systemctl is-active --quiet "$1" 2>/dev/null
+# Disabled and stopped, or plainly stopped where disabling is refused — asked
+# for and not waited on (`--no-block`), so every unit's stop runs at once and a
+# pass takes as long as its slowest unit rather than all of them end to end:
+# three services that each hold out for systemd's ninety seconds, stopped one
+# after another, would outlast this unit's own three minutes and leave no
+# answer at all. Fails only where systemd refused both.
+request_stop() {
+  systemctl disable --now --no-block "$1" >/dev/null 2>&1 \
+    || systemctl stop --no-block "$1" >/dev/null 2>&1
+}
+
+# Where a unit is now, as systemd says it.
+state() { systemctl show -p ActiveState --value "$1" 2>/dev/null; }
+
+# Not running any more — or on its way down, which once the deadline has come
+# means a stop that is systemd's job now, and systemd finishes one with SIGKILL.
+gone() {
+  case "$(state "$1")" in
+    inactive|failed|deactivating) return 0 ;;
+    *) return 1 ;;
+  esac
 }
 
 apply_one() {
-  local id unit name slice content count=0 refused=0
+  local id unit name slice content settling count=0 refused=0
+  local units=() asked=" "
   id="$(read_request)"
   if [[ -z "$id" ]]; then
     sleep 1
@@ -178,7 +203,30 @@ id=${id}
     studio_name "$name" || continue
     slice="$(systemctl show -p Slice --value "$unit" 2>/dev/null)"
     [[ "$slice" == "$SLICE" ]] || continue
-    if stop_one "$unit"; then
+    units+=("$unit")
+  done < <(candidates)
+
+  # Every stop is asked for before any is waited on.
+  for unit in ${units[@]+"${units[@]}"}; do
+    if request_stop "$unit"; then asked+="$unit "; fi
+  done
+  # Then waited for, until none is still on its way down, or the deadline.
+  while (( SECONDS < DEADLINE )); do
+    settling=""
+    for unit in ${units[@]+"${units[@]}"}; do
+      [[ "$asked" == *" $unit "* ]] || continue
+      case "$(state "$unit")" in
+        active|activating|deactivating|reloading) settling=1; break ;;
+      esac
+    done
+    [[ -n "$settling" ]] || break
+    sleep 1
+  done
+  # A unit systemd refused to stop, or one still running, was not stopped and
+  # is not reported as stopped.
+  for unit in ${units[@]+"${units[@]}"}; do
+    name="${unit%.service}"
+    if [[ "$asked" == *" $unit "* ]] && gone "$unit"; then
       content+="unit=${name}
 "
       count=$((count + 1))
@@ -187,7 +235,7 @@ id=${id}
       refused=$((refused + 1))
       say "Could not stop ${name}."
     fi
-  done < <(candidates)
+  done
   content+="at=$(now)
 "
   as_hub mkdir -p "$SERVICES_DIR" 2>/dev/null || true

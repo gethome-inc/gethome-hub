@@ -987,6 +987,11 @@ describe('deploy/install.sh', () => {
       const wait = /^const ANSWER_WAIT_MS = ([\d_]+);$/m.exec(hub);
       expect(wait).not.toBeNull();
       expect(Number(timeout![1]) * 1000).toBeLessThan(Number(wait![1]!.replace(/_/g, '')));
+      // And the script bounds its own wait for the stops below the unit's
+      // timeout, so its answer is written before systemd would kill it.
+      const stopWait = /^STOP_WAIT="\$\{GETHOME_STUDIO_STOP_WAIT:-(\d+)\}"$/m.exec(script);
+      expect(stopWait).not.toBeNull();
+      expect(Number(stopWait![1])).toBeLessThan(Number(timeout![1]));
     });
 
     it('writes inside the hub’s directory only as the hub’s account, and the capability last', () => {
@@ -1021,7 +1026,7 @@ describe('deploy/install.sh', () => {
       // and the slice — and nothing in the request reaches systemctl.
       expect(script).toContain('[[ "$1" =~ ^ds-[a-z0-9][a-z0-9-]{0,62}$ ]]');
       expect(script).toMatch(/^SLICE="ds\.slice"$/m);
-      expect(script).toMatch(/systemctl disable --now "\$1" >\/dev\/null 2>&1 \|\| systemctl stop "\$1"/);
+      expect(script).toMatch(/systemctl disable --now --no-block "\$1" >\/dev\/null 2>&1 \\\n\s*\|\| systemctl stop --no-block "\$1"/);
     });
 
     it('checks a name exactly as the hub does', () => {
