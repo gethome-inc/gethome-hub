@@ -36,3 +36,13 @@ covers.
   the fixture rather than writing it out, or adding a fixture quietly shrinks
   the wait; and give `waitFor` a label, since "timed out waiting for condition"
   names neither the suite's problem nor yours.
+- **A narrowed PATH takes its host tools from the system's own directories.**
+  The deploy suites run a script with a PATH of fakes plus a few host tools
+  linked in by name, and those tools were found on the caller's PATH — where
+  the first `rm` can be a shim that runs "the next `rm` on PATH". Claude Code's
+  cloud sessions put one there, the narrowed PATH had no next one, and the
+  watchdog harness's fake `modprobe -r` took no radio away: five tests in
+  `test/deploy-wifi.test.ts` failed on the watchdog's answer, a long way from
+  the cause, while CI stayed green. So look in `/usr/bin:/bin` first and the
+  caller's PATH only where those lack a tool, and have a fake that fails at its
+  own job say so in what the test asserts on.
