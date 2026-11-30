@@ -1798,8 +1798,9 @@ describe.skipIf(!handle)('roles and permissions', () => {
    * socket asked it of an API key and of nobody else, so every Member and
    * Guest could subscribe and be handed the backlog and every frame after it.
    * Refused the way a key's subscription is: left out of `hello` and named in
-   * `unavailable`, with no listener attached. And asked again at every frame,
-   * so a role that loses it stops hearing the broker on the next message.
+   * `unavailable`, with no listener attached. And a role that loses it while
+   * subscribed is let go of the stream and told so — the broker tap with it,
+   * which dropping the frames alone left open for as long as the window was.
    */
   it('gives the broker’s traffic only to a role that holds hub.mqtt', async () => {
     const owner = await watch(ownerToken);
@@ -1838,11 +1839,22 @@ describe.skipIf(!handle)('roles and permissions', () => {
     await until(() => ofType(member.frames, 'mqttBacklog').length === 1, "the member's backlog");
     expect(topicsHeard(member.frames)).toEqual(['zigbee2mqtt/bridge/info', 'zigbee2mqtt/bridge/logging']);
 
-    // Taken away from a socket that is already subscribed: the next message
-    // reaches the owner and not the member.
+    // Taken away from a socket that is already subscribed, with nobody else
+    // watching: the member is let go of the stream and told so, and the tap
+    // itself is released.
+    owner.socket.send(JSON.stringify({ type: 'unsubscribe', streams: ['mqtt'] }));
+    await until(() => ofType(owner.frames, 'subscribed').length === 2, "the owner's unsubscribe");
+    expect(observer.watching).toBe(true);
+    const answered = ofType(member.frames, 'subscribed').length;
     await setRole('member', BUILTIN_ROLES[1].permissions);
+    await until(() => ofType(member.frames, 'subscribed').length > answered, "the member's release");
+    expect(ofType(member.frames, 'subscribed').at(-1)).toEqual({
+      type: 'subscribed',
+      streams: [],
+      unavailable: ['mqtt'],
+    });
+    expect(observer.watching).toBe(false);
     observer.ingest('zigbee2mqtt/kitchen lamp', Buffer.from('{"state":"ON"}'));
-    await until(() => topicsHeard(owner.frames).includes('zigbee2mqtt/kitchen lamp'), "the owner's lamp report");
     await settle();
     expect(topicsHeard(member.frames)).not.toContain('zigbee2mqtt/kitchen lamp');
     expect(topicsHeard(guest.frames)).toEqual([]);
@@ -1895,16 +1907,25 @@ describe.skipIf(!handle)('roles and permissions', () => {
     await settle();
     expect(runsHeard(guest.frames)).toEqual([]);
 
-    // Taken away from a socket that is already subscribed.
+    // Taken away from a socket that is already subscribed: let go of, and told.
+    const answered = ofType(member.frames, 'subscribed').length;
     await setRole('member', BUILTIN_ROLES[1].permissions.filter((key) => key !== 'hub.ai'));
+    await until(() => ofType(member.frames, 'subscribed').length > answered, "the member's release");
+    expect(ofType(member.frames, 'subscribed').at(-1)).toEqual({
+      type: 'subscribed',
+      streams: [],
+      unavailable: ['ai'],
+    });
     run('run-2');
     await settle();
     expect(runsHeard(member.frames)).toEqual(['run-1']);
 
-    // And given back: asked at send time, so it arrives with no reconnect.
+    // Given back: the next subscription is accepted, with no reconnect.
     await setRole('member', BUILTIN_ROLES[1].permissions);
+    expect(await subscribe(member, 'ai')).toMatchObject({ streams: ['ai'] });
     run('run-3');
     await until(() => runsHeard(member.frames).includes('run-3'), "the member's run after the grant");
+    expect(runsHeard(member.frames)).toEqual(['run-1', 'run-3']);
     expect(runsHeard(guest.frames)).toEqual([]);
 
     member.socket.close();

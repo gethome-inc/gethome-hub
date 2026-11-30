@@ -3415,10 +3415,14 @@ read — and it needs `hub.mqtt`, the permission that route asks; `ai` is every
 AI run as it happens, with what it cost, and needs `hub.ai`, as `GET /ai/runs`
 does. A socket whose reader lacks the one a stream needs is told so the way a
 key is: the stream is left out of `hello.streams` and named in `unavailable`,
-and nothing is attached for it, the broker tap included. A role granted one later is accepted on its next `subscribe`, with no
-reconnect. Both are asked again at every frame, so a role that loses one stops
-hearing that stream on the next message, with no notice and no `dropped`
-count. By default only an owner holds `hub.mqtt`, and Guest does not hold
+and nothing is attached for it, the broker tap included. A role granted one
+later is accepted on its next `subscribe`, with no reconnect. A socket already
+subscribed whose role loses one — the role is edited, or the member is moved to
+another — is let go of that stream when the change lands: its listener comes
+off, the broker tap with it, and the hub says so unasked with
+`{"type":"subscribed","streams":[…what is left],"unavailable":["mqtt"]}`, the
+frame a refused `subscribe` gets. A grant after that is the next `subscribe`
+again. By default only an owner holds `hub.mqtt`, and Guest does not hold
 `hub.ai`. A hub before this one offered both streams to every member and asked
 these permissions of a key only.
 

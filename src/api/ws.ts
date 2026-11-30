@@ -474,8 +474,15 @@ export function attachWebSocket(
    * so a socket that held none of the roles being edited went on drawing a
    * stale matrix. `accessFrame()` is per-socket, so everybody still receives
    * only their own answer.
+   *
+   * It is also when a socket lets go of an optional stream its reader may no
+   * longer hear (`releaseRevoked`, below) — before the `access` frame, so the
+   * two arrive in the order a client would act on them.
    */
-  const onAccessChanged = live(() => notifyAccess());
+  const onAccessChanged = live(() => {
+    releaseRevoked();
+    notifyAccess();
+  });
   const onPermitJoin = live((active: boolean, remainingSeconds: number) =>
     send({ type: 'permitJoin', active, remainingSeconds }),
   );
@@ -548,9 +555,10 @@ export function attachWebSocket(
   let droppedInWindow = 0;
 
   const onMqttFrame = (frame: MqttFrame) => {
-    // Asked at every frame, before the rate window counts it, so a role that
-    // loses `hub.mqtt` stops hearing the broker on the next message and is
-    // not told how many it missed either.
+    // Asked at every frame as well as on every access change
+    // (`releaseRevoked`), before the rate window counts it: whatever path
+    // takes `hub.mqtt` away, the next message does not reach this socket and
+    // nor does a count of what it missed.
     if (!mayRead('mqtt')) return;
     const now = Date.now();
     if (now - windowStart >= 1000) {
@@ -711,7 +719,8 @@ export function attachWebSocket(
    * that succeeds and then stays silent: the socket says so in `hello` and in
    * `unavailable`, and attaches nothing — the broker tap included, which is
    * the one that costs the hub. A role granted the permission later is
-   * accepted on its next subscription, with no reconnect.
+   * accepted on its next subscription, with no reconnect. A role that loses
+   * it while subscribed is let go of the stream (`releaseRevoked`).
    *
    * **A key gets neither the broker nor the AI** whatever its member holds:
    * neither permission is something a key is ever given (`KEY_GRANTABLE`), and
@@ -763,24 +772,49 @@ export function attachWebSocket(
     });
   };
 
-  const unsubscribe = (streams: OptionalStream[]): void => {
-    for (const stream of streams) {
-      if (!subscribed.delete(stream)) continue;
-      if (stream === 'mqtt') {
-        deps.events.off('mqttFrame', onMqttFrame);
-        deps.mqttObserver?.detach();
-      }
-      if (stream === 'zigbee') deps.events.off('zigbeeEvent', onZigbeeEvent);
-      if (stream === 'ai') deps.events.off('aiRun', onAiRun);
-      if (stream === 'automations') {
-        deps.events.off('automationRun', onAutomationRun);
-        deps.events.off('automationStatus', onAutomationStatus);
-        deps.events.off('automationChat', onAutomationChat);
-        deps.events.off('assistantChat', onAssistantChat);
-        deps.events.off('chatTitle', onChatTitle);
-      }
+  /** Take one optional stream's listeners off, the broker tap with it. */
+  const release = (stream: OptionalStream): void => {
+    if (!subscribed.delete(stream)) return;
+    if (stream === 'mqtt') {
+      deps.events.off('mqttFrame', onMqttFrame);
+      deps.mqttObserver?.detach();
     }
+    if (stream === 'zigbee') deps.events.off('zigbeeEvent', onZigbeeEvent);
+    if (stream === 'ai') deps.events.off('aiRun', onAiRun);
+    if (stream === 'automations') {
+      deps.events.off('automationRun', onAutomationRun);
+      deps.events.off('automationStatus', onAutomationStatus);
+      deps.events.off('automationChat', onAutomationChat);
+      deps.events.off('assistantChat', onAssistantChat);
+      deps.events.off('chatTitle', onChatTitle);
+    }
+  };
+
+  const unsubscribe = (streams: OptionalStream[]): void => {
+    for (const stream of streams) release(stream);
     send({ type: 'subscribed', streams: [...subscribed] });
+  };
+
+  /**
+   * Let go of every stream this socket is subscribed to and its reader may no
+   * longer hear — a role edit took `hub.mqtt` or `hub.ai` away, or moved the
+   * member to a role without it.
+   *
+   * Dropping the frames alone was not enough: the listener stayed on and so
+   * did the broker tap, a wildcard subscription and a buffer held open for a
+   * socket that could never be sent a word of it, for as long as the window
+   * stayed open. So the stream is taken off exactly as an `unsubscribe` takes
+   * it off, and the client is told with the subscription's own frame, the
+   * lost stream named in `unavailable` as a refused `subscribe` names it — a
+   * stream that simply went quiet would read as a broker with nothing to say.
+   * A grant after this is accepted on the next `subscribe`, the same as for a
+   * socket that was refused in the first place.
+   */
+  const releaseRevoked = (): void => {
+    const lost = [...subscribed].filter((stream) => !mayRead(stream));
+    if (lost.length === 0) return;
+    for (const stream of lost) release(stream);
+    send({ type: 'subscribed', streams: [...subscribed], unavailable: lost });
   };
 
   const parseStreams = (value: unknown): OptionalStream[] => {
