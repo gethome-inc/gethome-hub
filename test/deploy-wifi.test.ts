@@ -871,11 +871,16 @@ function watchdogHub(
        esac`,
     );
   }
+  // A radio this cannot take away is a fake that is not doing its job, and it
+  // says so where every test looks: the radio would still be there after the
+  // reload, and the test would fail on the watchdog's answer instead.
   script_(
     path.join(bin, 'modprobe'),
     `echo "modprobe $*" >> "${calls}"
      if [ "$1" = -r ]; then
-       for d in "${net}"/*; do case "$(readlink "$d/device/driver/module" 2>/dev/null)" in */brcmfmac) rm -rf "$d" ;; esac; done
+       for d in "${net}"/*; do case "$(readlink "$d/device/driver/module" 2>/dev/null)" in
+         */brcmfmac) rm -rf "$d" || echo "the fake modprobe could not take \${d##*/} away" >> "${calls}" ;;
+       esac; done
        exit 0
      fi
      name=$(cat "${dir}/radio-name" 2>/dev/null || echo wlan0)
@@ -904,12 +909,27 @@ function watchdogHub(
   script_(path.join(bin, 'sleep'), 'exit 0');
   const host = path.join(dir, 'host');
   mkdirSync(host);
-  const which = (tool: string): string => execFileSync('/bin/sh', ['-c', `command -v ${tool}`], { encoding: 'utf8' }).trim();
+  const which = (tool: string, PATH = process.env.PATH ?? ''): string | undefined => {
+    try {
+      return execFileSync('/bin/sh', ['-c', `command -v ${tool}`], { encoding: 'utf8', env: { ...process.env, PATH } }).trim() || undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  // The host tools come from the system's own directories, and from the
+  // caller's PATH only where those lack one (NixOS keeps nothing there). What
+  // the caller's PATH finds first can be a shim that runs "the next one on
+  // PATH" — Claude Code's cloud sessions put such an `rm` first — and the PATH
+  // these run with has no next one: the shim failed, the fake `modprobe -r`
+  // took nothing away, and every reload read as the radio coming straight back.
   for (const tool of ['cat', 'head', 'awk', 'readlink', 'mv', 'rm', 'mkdir', 'ln']) {
-    execFileSync('/bin/ln', ['-s', which(tool), path.join(host, tool)]);
+    const found = which(tool, '/usr/bin:/bin') ?? which(tool);
+    if (found === undefined) throw new Error(`The watchdog's test hub needs \`${tool}\`, and this machine has none.`);
+    execFileSync('/bin/ln', ['-s', found, path.join(host, tool)]);
   }
-  // By path, because the PATH the script runs with has no shell on it.
-  const bash = which('bash');
+  // By path, because the PATH the script runs with has no shell on it. Found on
+  // the caller's PATH, as before, so a contributor's own bash is the one tried.
+  const bash = which('bash') ?? 'bash';
 
   const flag = (name: string, on = true): void => {
     if (on) writeFileSync(path.join(dir, name), '');

@@ -643,3 +643,192 @@ describe('what the hub says while it is still deciding', () => {
     expect(watch.pressure()).toBeUndefined();
   });
 });
+
+/**
+ * gethome studio's services on the hub's own machine go before anything of
+ * the hub's.
+ *
+ * The owner's complaint this answers, exactly: short of memory, the hub stood
+ * a Zigbee or Matter radio down while gethome studio's services on the same
+ * board went on running. So at the *warning* level — three starved
+ * checks of ten, before the six that hand a radio back — the hub stops them
+ * first, on any board and whatever is live, and the starvation it counted
+ * starts again: a radio follows only a board still short once they have gone.
+ */
+describe('gethome studio’s services go first', () => {
+  const starved: MemorySample = { ...healthy, available: 12 * 1024 * 1024 };
+
+  /** Studio's services as the watch sees them: what runs, and stopping it. */
+  function studio(names: string[], options: { stops?: boolean } = {}) {
+    const control = {
+      names: [...names],
+      running: () => control.names,
+      stopServices: vi.fn(async (_reason: 'memory', _detail: string) => {
+        if (options.stops === false) return [];
+        const stopped = control.names;
+        control.names = [];
+        return stopped;
+      }),
+    };
+    return control;
+  }
+
+  function watchWith(
+    samples: MemorySample[],
+    services: ReturnType<typeof studio>,
+    options: { budget?: 'both' | 'one'; zigbee?: boolean; onPressure?: RadioPressureDeps['onPressure'] } = {},
+  ) {
+    writeFileSync(path.join(dir, 'radio-mode'), 'both\n');
+    let index = 0;
+    return createRadioPressureWatch({
+      dataDir: dir,
+      radioBudget: options.budget ?? 'one',
+      radiosLive: () => ({ zigbee: options.zigbee ?? true, matter: true }),
+      log,
+      onStandDown: () => {},
+      ...(options.onPressure !== undefined ? { onPressure: options.onPressure } : {}),
+      read: () => samples[Math.min(index++, samples.length - 1)]!,
+      studioServices: services,
+      intervalMs: 3_600_000,
+      settleMs: 0,
+    });
+  }
+
+  it('stops them before it hands a radio back, and a radio only if the board is still short', async () => {
+    const services = studio(['ds-weather-0123abcd']);
+    const watch = watchWith([starved], services);
+
+    // A baseline and ten starved checks: the window's first verdict, which on
+    // its own would have stood a radio down (ten of ten is past six).
+    await run(watch, 11);
+    expect(services.stopServices).toHaveBeenCalledTimes(1);
+    expect(services.stopServices.mock.calls[0]![0]).toBe('memory');
+    expect(services.stopServices.mock.calls[0]![1]).toContain('free memory');
+    expect(readRadioStandDown(dir)).toBeUndefined();
+    expect(readRadioMode(dir)).toBe('both');
+
+    // The board is still short without them. Five more starved checks are not
+    // six of ten…
+    await run(watch, 5);
+    expect(readRadioStandDown(dir)).toBeUndefined();
+    // …and the sixth is: the radio goes now, because the services already have.
+    await run(watch, 1);
+    expect(readRadioStandDown(dir)?.reason).toBe('memory-pressure');
+    expect(readRadioMode(dir)).toBe('auto');
+    expect(services.stopServices).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps both radios when stopping them was enough', async () => {
+    const services = studio(['ds-weather-0123abcd']);
+    const samples = [...Array.from({ length: 11 }, () => starved), healthy];
+    const seen: Array<unknown> = [];
+    const watch = watchWith(samples, services, { onPressure: (next) => seen.push(next) });
+    await run(watch, 40);
+    expect(services.stopServices).toHaveBeenCalledTimes(1);
+    expect(readRadioStandDown(dir)).toBeUndefined();
+    expect(readRadioMode(dir)).toBe('both');
+    // And the warning it raised while they were going has passed.
+    expect(watch.pressure()).toBeUndefined();
+  });
+
+  it('does it on a board measured for both radios too', async () => {
+    // Taking a radio off a 4 GB board is the hub making a working home worse;
+    // stopping somebody else's service on it is not, so the order holds on any
+    // board even where there is no radio to protect.
+    const services = studio(['ds-weather-0123abcd']);
+    const watch = watchWith([starved], services, { budget: 'both' });
+    await run(watch, 11);
+    expect(services.stopServices).toHaveBeenCalledTimes(1);
+  });
+
+  it('does it with one radio, where they are all there is to give back', async () => {
+    const services = studio(['ds-weather-0123abcd']);
+    const seen: Array<unknown> = [];
+    const watch = watchWith([starved], services, { zigbee: false, onPressure: (next) => seen.push(next) });
+    await run(watch, 11);
+    expect(services.stopServices).toHaveBeenCalledTimes(1);
+    expect(readRadioStandDown(dir)).toBeUndefined();
+    // `radio.pressure` stays what it always was — about two radios — so an app
+    // drawing it on a one-radio hub is told nothing new.
+    expect(seen).toEqual([]);
+    expect(watch.pressure()).toBeUndefined();
+  });
+
+  it('hands nothing back while they are being stopped', async () => {
+    // Root can take seconds on a starved board. What the window counted is a
+    // board with the services still on it, so starvation waits for the answer.
+    const services = studio(['ds-weather-0123abcd']);
+    let answer: (stopped: string[]) => void = () => {};
+    services.stopServices.mockImplementationOnce(
+      () => new Promise<string[]>((resolve) => (answer = resolve)),
+    );
+    const watch = watchWith([starved], services);
+    await run(watch, 25);
+    expect(readRadioStandDown(dir)).toBeUndefined();
+
+    // Nothing was stopped after all — the one answer that lets starvation
+    // count again at once, since the services did not go anywhere. (The
+    // answer lands between ticks, as it does thirty seconds apart.)
+    answer([]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await run(watch, 1);
+    expect(readRadioStandDown(dir)?.reason).toBe('memory-pressure');
+  });
+
+  it('asks once, not every thirty seconds, when asking stops nothing', async () => {
+    const services = studio(['ds-weather-0123abcd'], { stops: false });
+    const watch = watchWith([starved], services, { budget: 'both' });
+    await run(watch, 60);
+    expect(services.stopServices).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops one somebody started again, while the board is still short', async () => {
+    // Stopped is "until somebody starts it again" — and if they do on a board
+    // that still cannot hold it, the hub stops it again before a radio.
+    const services = studio(['ds-weather-0123abcd']);
+    const watch = watchWith([starved], services);
+    await run(watch, 11);
+    services.names = ['ds-weather-0123abcd'];
+    await run(watch, 3);
+    expect(services.stopServices).toHaveBeenCalledTimes(2);
+    expect(readRadioStandDown(dir)).toBeUndefined();
+  });
+
+  it('goes straight to a radio for throttling, which is the hub’s own size', async () => {
+    // `memory.high` is the hub's cgroup at the hub's ceiling: stopping
+    // somebody else's service frees the board and leaves the hub exactly as
+    // throttled, so nobody's service is stopped for it.
+    const services = studio(['ds-weather-0123abcd']);
+    const watch = watchWith(throttling(40), services);
+    await run(watch, 12);
+    expect(readRadioStandDown(dir)?.reason).toBe('memory-pressure');
+    expect(services.stopServices).not.toHaveBeenCalled();
+  });
+
+  it('goes straight to a radio for an out-of-memory kill', async () => {
+    // Every service carries OOMScoreAdjust=800, so the kernel takes one before
+    // the hub or Zigbee2MQTT: a kill counted there means none was left to take.
+    const services = studio(['ds-weather-0123abcd']);
+    const watch = watchWith(
+      [
+        { ...healthy, oomKills: 0 },
+        { ...healthy, oomKills: 1 },
+      ],
+      services,
+    );
+    await run(watch, 2);
+    expect(readRadioStandDown(dir)?.reason).toBe('out-of-memory');
+    expect(services.stopServices).not.toHaveBeenCalled();
+  });
+
+  it('asks nothing of a board that is merely busy', async () => {
+    // Two starved checks in ten is a busy afternoon, not a reason to stop
+    // somebody's service.
+    const readings: MemorySample[] = [];
+    for (let index = 0; index < 40; index += 1) readings.push(index % 10 < 2 ? starved : healthy);
+    const services = studio(['ds-weather-0123abcd']);
+    const watch = watchWith(readings, services);
+    await run(watch, 40);
+    expect(services.stopServices).not.toHaveBeenCalled();
+  });
+});
