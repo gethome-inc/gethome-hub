@@ -207,6 +207,34 @@ describe('MQTT heartbeats', () => {
     expect(w.reachability).toEqual([]);
   });
 
+  it('brings a quiet device back when it withdraws its heartbeat live, and its reports keep it there', () => {
+    const h = harness();
+    h.message('gethome/discovery/motion-led/config', discovery);
+    h.message('gethome/device/motion-led/heartbeat', '60');
+    h.advance(151_000);
+    h.sweep();
+    expect(h.reachability.at(-1)).toEqual({ deviceId: 'motion-led', reachable: false });
+
+    // Speaking again, it stops saying how often: that is the device, live, so
+    // it is online — and once the watch is gone nothing else would say so.
+    h.message('gethome/device/motion-led/heartbeat', '');
+    expect(h.reachability.at(-1)).toEqual({ deviceId: 'motion-led', reachable: true });
+    h.message('gethome/device/motion-led/state', { onOff: true });
+    h.advance(600_000);
+    h.sweep();
+    expect(h.reachability.at(-1)).toEqual({ deviceId: 'motion-led', reachable: true });
+
+    // A withdrawal the broker hands over from what it holds is not the device
+    // speaking, and brings nothing back.
+    const r = harness();
+    r.message('gethome/discovery/motion-led/config', discovery, true);
+    r.message('gethome/device/motion-led/heartbeat', '60', true);
+    r.advance(151_000);
+    r.sweep();
+    r.message('gethome/device/motion-led/heartbeat', '', true);
+    expect(r.reachability.at(-1)).toEqual({ deviceId: 'motion-led', reachable: false });
+  });
+
   it('clears the heartbeat topic when the device is deleted in an app', async () => {
     const h = harness();
     h.message('gethome/discovery/motion-led/config', discovery);

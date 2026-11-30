@@ -264,6 +264,10 @@ export class MqttAdapter implements ProtocolAdapter {
         // can come before the discovery document it belongs to.
         const seconds = readHeartbeat(payload);
         if (seconds === 'withdrawn') {
+          // A live withdrawal is the device speaking, so it is heard before
+          // the watch goes: a device the watch had called quiet is back, and
+          // once the watch is gone nothing it says afterwards would bring it.
+          this.noteHeard(parsed.deviceId, live);
           this.heartbeats.forget(parsed.deviceId);
           return;
         }
