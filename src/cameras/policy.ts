@@ -86,13 +86,18 @@ const announcedStreamSchema = z.object({
  * on its own rather than taking the announcement with it, and a field it has
  * never heard of is ignored. A newer device library must not make a camera
  * disappear from an older hub. Returns what was kept and why the rest wasn't.
+ *
+ * **Null when the payload isn't an announcement at all** — not an object, or
+ * no `streams` list in it. That is not the same as `{"streams": []}`, which
+ * says the endpoint serves nothing: only an empty payload or an empty list
+ * withdraws a camera, so a payload the hub can't read leaves what the camera
+ * announced before standing, as one that isn't JSON does.
  */
-export function readCameraAnnouncement(raw: unknown): { streams: CameraStreamSource[]; dropped: string[] } {
+export function readCameraAnnouncement(raw: unknown): { streams: CameraStreamSource[]; dropped: string[] } | null {
+  if (typeof raw !== 'object' || raw === null || !Array.isArray((raw as { streams?: unknown }).streams)) return null;
+  const list = (raw as { streams: unknown[] }).streams;
   const streams: CameraStreamSource[] = [];
   const dropped: string[] = [];
-  const list = typeof raw === 'object' && raw !== null && Array.isArray((raw as { streams?: unknown }).streams)
-    ? ((raw as { streams: unknown[] }).streams)
-    : [];
   const seen = new Set<string>();
   for (const candidate of list) {
     if (streams.length >= MAX_STREAMS_PER_ENDPOINT) {

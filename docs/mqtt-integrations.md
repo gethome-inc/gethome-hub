@@ -311,7 +311,9 @@ gethome/device/porch-cam/camera →
 ```
 
 Publish it again whenever the device's address changes, and an empty retained
-payload to withdraw it.
+payload to withdraw it (`{"streams":[]}` withdraws it too). A payload that
+isn't a JSON object with a `streams` list is ignored, with a line in the hub's
+log, and what the camera announced before stands.
 
 - **`kind`** is `snapshot` (a GET that answers one `image/jpeg`) or `mjpeg` (a
   `multipart/x-mixed-replace` stream of JPEGs). A stream of another kind is

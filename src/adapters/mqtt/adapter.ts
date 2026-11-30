@@ -327,7 +327,8 @@ export class MqttAdapter implements ProtocolAdapter {
    * hub can't use is dropped on its own), kept in memory with their
    * addresses, and handed to the registry twice: as the `camera` capability
    * on that endpoint, and as a state patch carrying everything but the
-   * addresses. An empty payload withdraws them.
+   * addresses. An empty payload or an empty `streams` list withdraws them;
+   * one that isn't an announcement at all is passed over, and they stand.
    */
   private cameraAnnounced(deviceId: string, endpointId: number, payload: string): void {
     let streams: CameraStreamSource[] = [];
@@ -340,6 +341,11 @@ export class MqttAdapter implements ProtocolAdapter {
         return;
       }
       const read = readCameraAnnouncement(json);
+      if (read === null) {
+        // Not an empty payload, so not a withdrawal: what it announced stands.
+        this.options.log.warn({ deviceId, endpointId }, 'Ignored a camera announcement that is not an object with a streams list');
+        return;
+      }
       streams = read.streams;
       if (read.dropped.length > 0) {
         this.options.log.warn({ deviceId, endpointId, dropped: read.dropped }, 'Dropped camera streams the hub will not serve');

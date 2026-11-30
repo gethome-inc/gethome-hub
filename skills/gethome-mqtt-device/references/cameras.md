@@ -112,8 +112,9 @@ and on `gethome/device/<deviceId>/camera/<endpointId>` for another endpoint:
   document declares.
 - **It is read stream by stream.** One the hub will not serve is dropped on
   its own and the others stand; the hub's log names it and says why (*Dropped
-  camera streams the hub will not serve*). A payload that is not JSON is
-  ignored whole, and a key the hub does not know is passed over.
+  camera streams the hub will not serve*). A payload that is not a JSON object
+  with a `streams` list is ignored whole, and what the device announced before
+  stands; a key the hub does not know is passed over.
 
 Publish it on every connection, after the document — though the hub keeps one
 that arrives first.

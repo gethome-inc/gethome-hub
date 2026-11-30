@@ -415,7 +415,9 @@ describe('the skills, against the schema', () => {
             // kept as written, at an address the hub is willing to fetch.
             counted.camera = (counted.camera ?? 0) + 1;
             const read = readCameraAnnouncement(example);
-            if (read.dropped.length > 0 || !isDeepStrictEqual(read.streams, example.streams)) {
+            if (read === null) {
+              refused.push(`${where}: camera announcement ${JSON.stringify(example)} — not an object with a streams list`);
+            } else if (read.dropped.length > 0 || !isDeepStrictEqual(read.streams, example.streams)) {
               refused.push(
                 `${where}: camera announcement ${JSON.stringify(example)} — the hub would not serve it as written (${read.dropped.join('; ')})`,
               );

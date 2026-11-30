@@ -107,11 +107,18 @@ describe('camera announcements', () => {
         { id: 'bad id!', kind: 'snapshot', url: 'http://192.168.1.31/snapshot' },
         { id: 'still', kind: 'snapshot', url: 'http://192.168.1.31/again' },
       ],
-    });
+    })!;
     expect(streams.map((stream) => stream.id)).toEqual(['still', 'live']);
     expect(streams[0]).toEqual({ id: 'still', kind: 'snapshot', label: 'Still', width: 640, height: 480, url: 'http://192.168.1.31/snapshot' });
     expect(dropped.length).toBe(3);
-    expect(readCameraAnnouncement('nonsense').streams).toEqual([]);
+  });
+
+  it('reads nothing at all from a payload that is not an object with a streams list', () => {
+    for (const malformed of ['nonsense', null, 42, [], {}, { streams: {} }, { streams: 'live' }, { stream: [] }]) {
+      expect(readCameraAnnouncement(malformed), JSON.stringify(malformed)).toBeNull();
+    }
+    // An empty list is an announcement — of no streams.
+    expect(readCameraAnnouncement({ streams: [] })).toEqual({ streams: [], dropped: [] });
   });
 });
 

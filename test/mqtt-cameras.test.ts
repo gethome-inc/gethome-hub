@@ -108,6 +108,25 @@ describe('MQTT cameras', () => {
     expect(h.adapter.cameraSource('porch-cam', 1, 'live')).toBeNull();
   });
 
+  it('withdraws nothing on a payload that is JSON but not an announcement', () => {
+    const h = harness();
+    h.message('gethome/discovery/porch-cam/config', discovery);
+    h.message('gethome/device/porch-cam/camera', announcement);
+    const upserts = h.upserted.length;
+    const states = h.states.length;
+    for (const malformed of ['{}', '[]', 'null', '42', '"streams"', '{"streams":{}}', '{"stream":[]}']) {
+      h.message('gethome/device/porch-cam/camera', malformed);
+    }
+    expect(h.upserted.length).toBe(upserts);
+    expect(h.states.length).toBe(states);
+    expect(h.adapter.cameraSource('porch-cam', 1, 'live')).toEqual({ kind: 'mjpeg', url: 'http://192.168.1.31:81/stream' });
+
+    // An announcement of no streams is one, and says so.
+    h.message('gethome/device/porch-cam/camera', { streams: [] });
+    expect(h.upserted.at(-1)!.endpoints[0]!.capabilities).toEqual(['onOff']);
+    expect(h.adapter.cameraSource('porch-cam', 1, 'live')).toBeNull();
+  });
+
   it('never takes a camera list from a device’s own state', () => {
     const h = harness();
     h.message('gethome/discovery/porch-cam/config', discovery);
