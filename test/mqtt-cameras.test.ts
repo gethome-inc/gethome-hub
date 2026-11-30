@@ -127,6 +127,36 @@ describe('MQTT cameras', () => {
     h.message('gethome/device/porch-cam/camera/7', announcement);
     expect(h.upserted.length).toBe(before);
   });
+
+  it('holds what it keeps for devices it has not met by endpoint, not only by device', () => {
+    const h = harness();
+    const held = () => {
+      let count = 0;
+      for (const byEndpoint of (h.adapter as unknown as { cameras: Map<string, Map<number, unknown>> }).cameras.values()) {
+        count += byEndpoint.size;
+      }
+      return count;
+    };
+    // One id, any number of endpoints: the topic is anyone's with the
+    // integrations account, and an endpoint can't be checked before the
+    // document that declares it.
+    for (let endpointId = 0; endpointId < 1_000; endpointId += 1) {
+      h.message(`gethome/device/flood/camera/${String(endpointId)}`, announcement);
+    }
+    expect(held()).toBe(64);
+    // What is already held can still be announced again.
+    h.message('gethome/device/flood/camera/3', { streams: [announcement.streams[0]] });
+    expect(held()).toBe(64);
+
+    // The document arrives: endpoints it doesn't declare go, and the room
+    // they took is there for the next device that announces early.
+    h.message('gethome/discovery/flood/config', discovery);
+    expect(held()).toBe(1);
+    expect(h.states.every((state) => state.endpointId === 1)).toBe(true);
+    h.message('gethome/device/porch-cam/camera', announcement);
+    h.message('gethome/discovery/porch-cam/config', discovery);
+    expect(h.adapter.cameraSource('porch-cam', 1, 'live')).toEqual({ kind: 'mjpeg', url: 'http://192.168.1.31:81/stream' });
+  });
 });
 
 describe('MQTT forget', () => {

@@ -49,9 +49,12 @@ const HEARTBEAT_SWEEP_MS = 5_000;
 /**
  * Camera announcements kept for devices the hub hasn't met yet, so a retained
  * camera message that arrives before its retained discovery document isn't
- * lost. Bounded: the topic is anyone's with the integrations account.
+ * lost. Bounded: the topic is anyone's with the integrations account. Counted
+ * **by endpoint**, across every such device, because nothing can say which
+ * endpoints a device has until its document arrives — a bound on devices
+ * alone let one id hold as many as it cared to name.
  */
-const MAX_PENDING_CAMERAS = 64;
+const MAX_PENDING_CAMERA_ENDPOINTS = 64;
 
 /**
  * The same for the program topic: what a device said about being a program
@@ -202,6 +205,7 @@ export class MqttAdapter implements ProtocolAdapter {
           return;
         }
         this.known.set(parsed.deviceId, result.data);
+        this.dropUndeclaredCameras(parsed.deviceId, result.data);
         this.announce(parsed.deviceId, result.data);
         // A camera that announced itself before its discovery document landed
         // gets its streams now.
@@ -347,14 +351,16 @@ export class MqttAdapter implements ProtocolAdapter {
 
     const byEndpoint = this.cameras.get(deviceId) ?? new Map<number, CameraStreamSource[]>();
     const had = byEndpoint.has(endpointId);
-    if (streams.length > 0) byEndpoint.set(endpointId, streams);
-    else byEndpoint.delete(endpointId);
-    if (byEndpoint.size > 0) {
-      if (!this.cameras.has(deviceId) && !config && this.pendingCameraCount() >= MAX_PENDING_CAMERAS) return;
-      this.cameras.set(deviceId, byEndpoint);
+    if (streams.length > 0) {
+      // Asked before anything is kept. An endpoint already held may be
+      // announced again; a new one for a device not yet met needs room.
+      if (!had && !config && this.pendingCameraEndpoints() >= MAX_PENDING_CAMERA_ENDPOINTS) return;
+      byEndpoint.set(endpointId, streams);
     } else {
-      this.cameras.delete(deviceId);
+      byEndpoint.delete(endpointId);
     }
+    if (byEndpoint.size > 0) this.cameras.set(deviceId, byEndpoint);
+    else this.cameras.delete(deviceId);
 
     // A device the hub hasn't met yet gets these when its discovery arrives.
     if (!config) return;
@@ -362,10 +368,25 @@ export class MqttAdapter implements ProtocolAdapter {
     if (streams.length > 0 || had) this.publishCameraState(deviceId, endpointId, streams);
   }
 
-  private pendingCameraCount(): number {
+  /** Endpoints with streams held for devices the hub hasn't met yet. */
+  private pendingCameraEndpoints(): number {
     let count = 0;
-    for (const deviceId of this.cameras.keys()) if (!this.known.has(deviceId)) count += 1;
+    for (const [deviceId, byEndpoint] of this.cameras) if (!this.known.has(deviceId)) count += byEndpoint.size;
     return count;
+  }
+
+  /**
+   * The device's document has arrived, so what it announced early for an
+   * endpoint it doesn't declare is dropped — it would never be served, and the
+   * room it took is room another device announcing early needs.
+   */
+  private dropUndeclaredCameras(deviceId: string, config: MqttDiscoveryConfig): void {
+    const byEndpoint = this.cameras.get(deviceId);
+    if (!byEndpoint) return;
+    for (const endpointId of [...byEndpoint.keys()]) {
+      if (!config.endpoints.some((endpoint) => endpoint.endpointId === endpointId)) byEndpoint.delete(endpointId);
+    }
+    if (byEndpoint.size === 0) this.cameras.delete(deviceId);
   }
 
   private publishCameraState(deviceId: string, endpointId: number, streams: CameraStreamSource[]): void {
