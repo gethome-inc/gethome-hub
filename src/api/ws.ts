@@ -19,6 +19,7 @@ import type {
 import { deviceWire, deviceWireView } from './dto.js';
 import type { HubStatusReader } from '../core/hub-status.js';
 import { apiKeyState, type ApiKeyRecord } from '../core/api-keys.js';
+import type { PermissionKey } from '../core/access.js';
 
 /** Controls a subscribed-but-not-yet-authorized WebSocket. */
 export interface WebSocketHandle {
@@ -215,6 +216,25 @@ const OPTIONAL_STREAMS = ['mqtt', 'zigbee', 'ai', 'automations'] as const;
 type OptionalStream = (typeof OPTIONAL_STREAMS)[number];
 
 /**
+ * The optional streams that are a permission's, and whose.
+ *
+ * Each is the permission that guards the same thing over REST. `mqtt` is
+ * every message on the broker — Zigbee2MQTT's `bridge/info` and its log among
+ * them, more than the account `GET /settings/mqtt` hands over may read — and
+ * that route's `hub.mqtt` is its permission. `ai` is every AI run as it
+ * happens, with what it cost, which `GET /ai/runs` guards with `hub.ai`. The
+ * other two are the floor: `zigbee` is devices arriving, and `automations`
+ * narrows its conversations frame by frame below.
+ *
+ * Until this, both were asked of an API key and of nobody else, so any member
+ * could subscribe to the whole broker, and a Guest to every AI run.
+ */
+const STREAM_PERMISSION: Partial<Record<OptionalStream, PermissionKey>> = {
+  mqtt: 'hub.mqtt',
+  ai: 'hub.ai',
+};
+
+/**
  * Most a socket is sent per second before frames start being counted instead
  * of forwarded. A Zigbee network with a few power meters on it publishes
  * steadily, and a hub whose job is the house must not spend a Zero 2 W's CPU
@@ -241,7 +261,8 @@ const MAX_CLIENT_MESSAGE_BYTES = 4096;
  *   {"type":"portraits","deviceId"} / {"type":"roomPictures","roomId"}
  *   {"type":"photos"}   what the hub keeps changed — re-read GET /photos
  *
- * and, only for a client that asked for them:
+ * and, only for a client that asked for them — `mqtt` and `ai` only where
+ * its reader holds `hub.mqtt` or `hub.ai` (`STREAM_PERMISSION`):
  *
  *   {"type":"subscribed","streams":[…],"unavailable":[…]}
  *   {"type":"mqttBacklog","frames":[…]}      once, on subscribing to "mqtt"
@@ -527,6 +548,10 @@ export function attachWebSocket(
   let droppedInWindow = 0;
 
   const onMqttFrame = (frame: MqttFrame) => {
+    // Asked at every frame, before the rate window counts it, so a role that
+    // loses `hub.mqtt` stops hearing the broker on the next message and is
+    // not told how many it missed either.
+    if (!mayRead('mqtt')) return;
     const now = Date.now();
     if (now - windowStart >= 1000) {
       // Report the previous second's losses on the first frame of this one.
@@ -547,7 +572,11 @@ export function attachWebSocket(
   };
 
   const onZigbeeEvent = (event: ZigbeeLifecycleEvent) => send({ type: 'zigbeeEvent', event });
-  const onAiRun = (event: AiRunEvent) => send({ type: 'aiRun', event });
+  /** Asked at every frame, as `onMqttFrame` is — `hub.ai`. */
+  const onAiRun = (event: AiRunEvent) => {
+    if (!mayRead('ai')) return;
+    send({ type: 'aiRun', event });
+  };
   /**
    * A rule fired, or declined to — **opt-in**, unlike the change above.
    *
@@ -662,16 +691,35 @@ export function attachWebSocket(
   };
 
   /**
-   * What this socket may subscribe to.
+   * Whether this socket's reader may hear a stream: the permission in
+   * `STREAM_PERMISSION`, asked of the member — through the key, when there is
+   * one — at the moment of asking, like `activity.read`. Nobody before
+   * `authorize`.
+   */
+  const mayRead = (stream: OptionalStream): boolean => {
+    const permission = STREAM_PERMISSION[stream];
+    if (permission === undefined) return true;
+    if (memberId === null) return false;
+    return deps.access.canAs(memberId, permission, key);
+  };
+
+  /**
+   * What this socket may subscribe to — what `hello` lists, and what a
+   * subscription is accepted for.
    *
-   * **A key gets neither the broker nor the AI**: `mqtt` is every message on
-   * the broker — the traffic `hub.mqtt` guards — and `ai` is what the mapping
-   * agent read and spent, which is `hub.ai`'s. Neither is something a key is
-   * ever given, so the socket says they are unavailable rather than letting a
-   * subscription succeed into a stream the key could not have read by REST.
+   * **A stream its reader may not hear is unavailable**, never a subscription
+   * that succeeds and then stays silent: the socket says so in `hello` and in
+   * `unavailable`, and attaches nothing — the broker tap included, which is
+   * the one that costs the hub. A role granted the permission later is
+   * accepted on its next subscription, with no reconnect.
+   *
+   * **A key gets neither the broker nor the AI** whatever its member holds:
+   * neither permission is something a key is ever given (`KEY_GRANTABLE`), and
+   * this line keeps that true should the list ever grow.
    */
   const available = (stream: OptionalStream): boolean => {
     if (key !== null && (stream === 'mqtt' || stream === 'ai')) return false;
+    if (!mayRead(stream)) return false;
     return stream === 'mqtt' ? deps.mqttObserver !== undefined : true;
   };
 

@@ -166,10 +166,14 @@ export const PERMISSIONS: readonly PermissionDescriptor[] = [
     key: 'hub.mqtt',
     group: 'Hub',
     title: 'Connect your own devices over MQTT',
+    // Watching the broker is this key's too (`ws.ts`, `STREAM_PERMISSION`),
+    // and the sentence says so because the matrix is where somebody decides
+    // who gets it — the apps render this wording rather than their own.
     summary:
-      'See the username and password for wiring a board or an integration into this home. ' +
-      'That account can publish your own devices and read what the home reports, but not ' +
-      'control Zigbee devices or open the network for pairing.',
+      'See the username and password for wiring a board or an integration into this home, ' +
+      'and watch every message on the hub’s broker as it happens. That account can publish ' +
+      'your own devices and read what the home reports, but not control Zigbee devices or ' +
+      'open the network for pairing.',
   },
   {
     key: 'hub.mqtt.admin',
