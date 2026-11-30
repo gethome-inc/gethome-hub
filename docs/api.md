@@ -617,7 +617,9 @@ Zigbee network — with no credential at all.
 `install.sh` now writes two accounts and an ACL. **The apps do not need either
 of them to show MQTT traffic**: the `mqtt` WebSocket stream is served by the
 hub over the same token everything else uses, so nothing about the apps
-changed. These credentials exist for hardware *you* connect.
+changed. These credentials exist for hardware *you* connect. The stream is
+`hub.mqtt`'s as well — see [Opt-in streams](#opt-in-streams) — since it
+carries more of the broker than the account below may read.
 
 | | `gethome` (`id: "integrations"`) | `gethome-hub` (`id: "hub"`) |
 |---|---|---|
@@ -3404,6 +3406,25 @@ paused by a role edit is closed with `4001` on the next frame the hub would have
 sent it. A key holds at most five streams — a sixth is closed with `1008` — and
 one opened faster than the key's rate allows is closed with `1013`, "try again
 later".
+
+**`mqtt` and `ai` are a permission's, for a member as much as for a key.**
+`mqtt` is every message on the broker — Zigbee2MQTT's `bridge/info`, its log
+and the hub's own commands among them, which is more than the account
+[`GET /settings/mqtt`](#the-mqtt-broker-asks-for-a-password) hands over may
+read — and it needs `hub.mqtt`, the permission that route asks; `ai` is every
+AI run as it happens, with what it cost, and needs `hub.ai`, as `GET /ai/runs`
+does. A socket whose reader lacks the one a stream needs is told so the way a
+key is: the stream is left out of `hello.streams` and named in `unavailable`,
+and nothing is attached for it, the broker tap included. A role granted one
+later is accepted on its next `subscribe`, with no reconnect. A socket already
+subscribed whose role loses one — the role is edited, or the member is moved to
+another — is let go of that stream when the change lands: its listener comes
+off, the broker tap with it, and the hub says so unasked with
+`{"type":"subscribed","streams":[…what is left],"unavailable":["mqtt"]}`, the
+frame a refused `subscribe` gets. A grant after that is the next `subscribe`
+again. By default only an owner holds `hub.mqtt`, and Guest does not hold
+`hub.ai`. A hub before this one offered both streams to every member and asked
+these permissions of a key only.
 
 **A conversation's frames are narrowed per socket, the way the routes are.**
 `assistantChat` reaches a member whose role holds `hub.ai`, and
