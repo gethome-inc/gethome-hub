@@ -280,24 +280,41 @@ export class PanelService {
     await this.requireFreeSpace();
 
     // Written beside the old one and swapped in by rename, so a reader never
-    // sees half of each and a failed write leaves the old panel whole.
+    // sees half of each and a failed write leaves the old panel whole — which
+    // includes the swap itself failing half-way: the row is only written once
+    // the new files are in place, so until then the old ones have to be where
+    // the stored manifest says they are.
     const directory = this.panelDir(deviceId, panelId);
     const staging = path.join(this.deviceDir(deviceId), `.staging-${randomUUID()}`);
+    const retired = path.join(this.deviceDir(deviceId), `.retired-${randomUUID()}`);
+    let retiredOld = false;
     try {
       for (const file of decoded) {
         const target = path.join(staging, file.path);
         await mkdir(path.dirname(target), { recursive: true });
         await writeFile(target, file.data);
       }
-      const retired = path.join(this.deviceDir(deviceId), `.retired-${randomUUID()}`);
-      await rename(directory, retired).catch(() => {});
+      // Nothing to retire for a new panel, so that rename may fail.
+      retiredOld = await rename(directory, retired).then(
+        () => true,
+        () => false,
+      );
       await rename(staging, directory);
-      await rm(retired, { recursive: true, force: true });
     } catch (error) {
       await rm(staging, { recursive: true, force: true });
+      if (retiredOld) {
+        await rename(retired, directory).catch((restoreError: unknown) =>
+          this.log.error({ err: restoreError, deviceId, panelId }, 'Putting a panel back after a failed write failed'),
+        );
+      }
       this.log.error({ err: error, deviceId, panelId }, 'Writing a panel failed');
       throw error;
     }
+    // The new panel is in place, so the old one going is tidying: a failure
+    // here leaves a hidden folder behind, never a panel that differs from its row.
+    await rm(retired, { recursive: true, force: true }).catch((error: unknown) =>
+      this.log.warn({ err: error, deviceId, panelId }, 'Removing a replaced panel’s files failed'),
+    );
 
     const updatedAt = new Date();
     const row = {
