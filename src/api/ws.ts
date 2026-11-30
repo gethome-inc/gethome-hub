@@ -19,6 +19,7 @@ import type {
 import { deviceWire, deviceWireView } from './dto.js';
 import type { HubStatusReader } from '../core/hub-status.js';
 import { apiKeyState, type ApiKeyRecord } from '../core/api-keys.js';
+import type { PermissionKey } from '../core/access.js';
 
 /** Controls a subscribed-but-not-yet-authorized WebSocket. */
 export interface WebSocketHandle {
@@ -215,6 +216,25 @@ const OPTIONAL_STREAMS = ['mqtt', 'zigbee', 'ai', 'automations'] as const;
 type OptionalStream = (typeof OPTIONAL_STREAMS)[number];
 
 /**
+ * The optional streams that are a permission's, and whose.
+ *
+ * Each is the permission that guards the same thing over REST. `mqtt` is
+ * every message on the broker — Zigbee2MQTT's `bridge/info` and its log among
+ * them, more than the account `GET /settings/mqtt` hands over may read — and
+ * that route's `hub.mqtt` is its permission. `ai` is every AI run as it
+ * happens, with what it cost, which `GET /ai/runs` guards with `hub.ai`. The
+ * other two are the floor: `zigbee` is devices arriving, and `automations`
+ * narrows its conversations frame by frame below.
+ *
+ * Until this, both were asked of an API key and of nobody else, so any member
+ * could subscribe to the whole broker, and a Guest to every AI run.
+ */
+const STREAM_PERMISSION: Partial<Record<OptionalStream, PermissionKey>> = {
+  mqtt: 'hub.mqtt',
+  ai: 'hub.ai',
+};
+
+/**
  * Most a socket is sent per second before frames start being counted instead
  * of forwarded. A Zigbee network with a few power meters on it publishes
  * steadily, and a hub whose job is the house must not spend a Zero 2 W's CPU
@@ -241,7 +261,8 @@ const MAX_CLIENT_MESSAGE_BYTES = 4096;
  *   {"type":"portraits","deviceId"} / {"type":"roomPictures","roomId"}
  *   {"type":"photos"}   what the hub keeps changed — re-read GET /photos
  *
- * and, only for a client that asked for them:
+ * and, only for a client that asked for them — `mqtt` and `ai` only where
+ * its reader holds `hub.mqtt` or `hub.ai` (`STREAM_PERMISSION`):
  *
  *   {"type":"subscribed","streams":[…],"unavailable":[…]}
  *   {"type":"mqttBacklog","frames":[…]}      once, on subscribing to "mqtt"
@@ -453,8 +474,15 @@ export function attachWebSocket(
    * so a socket that held none of the roles being edited went on drawing a
    * stale matrix. `accessFrame()` is per-socket, so everybody still receives
    * only their own answer.
+   *
+   * It is also when a socket lets go of an optional stream its reader may no
+   * longer hear (`releaseRevoked`, below) — before the `access` frame, so the
+   * two arrive in the order a client would act on them.
    */
-  const onAccessChanged = live(() => notifyAccess());
+  const onAccessChanged = live(() => {
+    releaseRevoked();
+    notifyAccess();
+  });
   const onPermitJoin = live((active: boolean, remainingSeconds: number) =>
     send({ type: 'permitJoin', active, remainingSeconds }),
   );
@@ -529,6 +557,11 @@ export function attachWebSocket(
   let droppedInWindow = 0;
 
   const onMqttFrame = (frame: MqttFrame) => {
+    // Asked at every frame as well as on every access change
+    // (`releaseRevoked`), before the rate window counts it: whatever path
+    // takes `hub.mqtt` away, the next message does not reach this socket and
+    // nor does a count of what it missed.
+    if (!mayRead('mqtt')) return;
     const now = Date.now();
     if (now - windowStart >= 1000) {
       // Report the previous second's losses on the first frame of this one.
@@ -549,7 +582,11 @@ export function attachWebSocket(
   };
 
   const onZigbeeEvent = (event: ZigbeeLifecycleEvent) => send({ type: 'zigbeeEvent', event });
-  const onAiRun = (event: AiRunEvent) => send({ type: 'aiRun', event });
+  /** Asked at every frame, as `onMqttFrame` is — `hub.ai`. */
+  const onAiRun = (event: AiRunEvent) => {
+    if (!mayRead('ai')) return;
+    send({ type: 'aiRun', event });
+  };
   /**
    * A rule fired, or declined to — **opt-in**, unlike the change above.
    *
@@ -664,16 +701,36 @@ export function attachWebSocket(
   };
 
   /**
-   * What this socket may subscribe to.
+   * Whether this socket's reader may hear a stream: the permission in
+   * `STREAM_PERMISSION`, asked of the member — through the key, when there is
+   * one — at the moment of asking, like `activity.read`. Nobody before
+   * `authorize`.
+   */
+  const mayRead = (stream: OptionalStream): boolean => {
+    const permission = STREAM_PERMISSION[stream];
+    if (permission === undefined) return true;
+    if (memberId === null) return false;
+    return deps.access.canAs(memberId, permission, key);
+  };
+
+  /**
+   * What this socket may subscribe to — what `hello` lists, and what a
+   * subscription is accepted for.
    *
-   * **A key gets neither the broker nor the AI**: `mqtt` is every message on
-   * the broker — the traffic `hub.mqtt` guards — and `ai` is what the mapping
-   * agent read and spent, which is `hub.ai`'s. Neither is something a key is
-   * ever given, so the socket says they are unavailable rather than letting a
-   * subscription succeed into a stream the key could not have read by REST.
+   * **A stream its reader may not hear is unavailable**, never a subscription
+   * that succeeds and then stays silent: the socket says so in `hello` and in
+   * `unavailable`, and attaches nothing — the broker tap included, which is
+   * the one that costs the hub. A role granted the permission later is
+   * accepted on its next subscription, with no reconnect. A role that loses
+   * it while subscribed is let go of the stream (`releaseRevoked`).
+   *
+   * **A key gets neither the broker nor the AI** whatever its member holds:
+   * neither permission is something a key is ever given (`KEY_GRANTABLE`), and
+   * this line keeps that true should the list ever grow.
    */
   const available = (stream: OptionalStream): boolean => {
     if (key !== null && (stream === 'mqtt' || stream === 'ai')) return false;
+    if (!mayRead(stream)) return false;
     return stream === 'mqtt' ? deps.mqttObserver !== undefined : true;
   };
 
@@ -717,24 +774,49 @@ export function attachWebSocket(
     });
   };
 
-  const unsubscribe = (streams: OptionalStream[]): void => {
-    for (const stream of streams) {
-      if (!subscribed.delete(stream)) continue;
-      if (stream === 'mqtt') {
-        deps.events.off('mqttFrame', onMqttFrame);
-        deps.mqttObserver?.detach();
-      }
-      if (stream === 'zigbee') deps.events.off('zigbeeEvent', onZigbeeEvent);
-      if (stream === 'ai') deps.events.off('aiRun', onAiRun);
-      if (stream === 'automations') {
-        deps.events.off('automationRun', onAutomationRun);
-        deps.events.off('automationStatus', onAutomationStatus);
-        deps.events.off('automationChat', onAutomationChat);
-        deps.events.off('assistantChat', onAssistantChat);
-        deps.events.off('chatTitle', onChatTitle);
-      }
+  /** Take one optional stream's listeners off, the broker tap with it. */
+  const release = (stream: OptionalStream): void => {
+    if (!subscribed.delete(stream)) return;
+    if (stream === 'mqtt') {
+      deps.events.off('mqttFrame', onMqttFrame);
+      deps.mqttObserver?.detach();
     }
+    if (stream === 'zigbee') deps.events.off('zigbeeEvent', onZigbeeEvent);
+    if (stream === 'ai') deps.events.off('aiRun', onAiRun);
+    if (stream === 'automations') {
+      deps.events.off('automationRun', onAutomationRun);
+      deps.events.off('automationStatus', onAutomationStatus);
+      deps.events.off('automationChat', onAutomationChat);
+      deps.events.off('assistantChat', onAssistantChat);
+      deps.events.off('chatTitle', onChatTitle);
+    }
+  };
+
+  const unsubscribe = (streams: OptionalStream[]): void => {
+    for (const stream of streams) release(stream);
     send({ type: 'subscribed', streams: [...subscribed] });
+  };
+
+  /**
+   * Let go of every stream this socket is subscribed to and its reader may no
+   * longer hear — a role edit took `hub.mqtt` or `hub.ai` away, or moved the
+   * member to a role without it.
+   *
+   * Dropping the frames alone was not enough: the listener stayed on and so
+   * did the broker tap, a wildcard subscription and a buffer held open for a
+   * socket that could never be sent a word of it, for as long as the window
+   * stayed open. So the stream is taken off exactly as an `unsubscribe` takes
+   * it off, and the client is told with the subscription's own frame, the
+   * lost stream named in `unavailable` as a refused `subscribe` names it — a
+   * stream that simply went quiet would read as a broker with nothing to say.
+   * A grant after this is accepted on the next `subscribe`, the same as for a
+   * socket that was refused in the first place.
+   */
+  const releaseRevoked = (): void => {
+    const lost = [...subscribed].filter((stream) => !mayRead(stream));
+    if (lost.length === 0) return;
+    for (const stream of lost) release(stream);
+    send({ type: 'subscribed', streams: [...subscribed], unavailable: lost });
   };
 
   const parseStreams = (value: unknown): OptionalStream[] => {

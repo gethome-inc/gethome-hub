@@ -14,6 +14,7 @@ import { SettingsService } from '../src/core/settings.js';
 import { DeviceRegistry } from '../src/core/registry.js';
 import { PermitJoinService } from '../src/core/permit-join.js';
 import { AiRunLog } from '../src/core/ai-runs.js';
+import { MqttObserver } from '../src/core/mqtt-observer.js';
 import { MappingLibrary } from '../src/ai/library.js';
 import { BUILTIN_ROLES, PERMISSION_KEYS, type RoleWire } from '../src/core/access.js';
 import type { HubWifiView } from '../src/core/device-network.js';
@@ -64,6 +65,12 @@ describe.skipIf(!handle)('roles and permissions', () => {
   let events: HubEventBus;
   let dataDir: string;
   let port: number;
+  /**
+   * The broker tap, never connected: `ingest` is its test seam, as in
+   * `test/mqtt-observer.test.ts`, so a frame can be put on the `mqtt` stream
+   * without a broker. Attaching it only starts a connection to a closed port.
+   */
+  let observer: MqttObserver;
 
   let ownerToken: string;
   let memberToken: string;
@@ -119,6 +126,12 @@ describe.skipIf(!handle)('roles and permissions', () => {
     registry.registerAdapter(adapter);
     await registry.start();
     const settings = new SettingsService(db, Buffer.alloc(32).toString('base64'));
+    observer = new MqttObserver({
+      mqttUrl: 'mqtt://127.0.0.1:1',
+      z2mBaseTopic: 'zigbee2mqtt',
+      log,
+      onFrame: (frame) => events.emit('mqttFrame', frame),
+    });
     const {
     engine: automations,
     store: automationStore,
@@ -158,6 +171,7 @@ describe.skipIf(!handle)('roles and permissions', () => {
       aiRuns: new AiRunLog(db, events),
       mappings: new MappingLibrary({ db, settings, registry, log }),
       hubWifi: () => hubWifi,
+      mqttObserver: observer,
     });
     // A real socket is needed for the `access` frame test, and `inject` gives
     // no port. Everything else uses `inject`.
@@ -197,6 +211,7 @@ describe.skipIf(!handle)('roles and permissions', () => {
   });
 
   afterAll(async () => {
+    await observer.stop();
     await app.close();
     await handle?.close();
   });
@@ -1794,6 +1809,197 @@ describe.skipIf(!handle)('roles and permissions', () => {
       headers: auth(ownerToken),
       payload: { permissions: [...BUILTIN_ROLES[2].permissions] },
     });
+  });
+
+  // ── The two opt-in streams that are a permission's ────────────────────────
+
+  /** A socket on a token, everything it hears, and how it ended. */
+  const watch = async (token: string) => {
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/api/v1/ws?token=${token}`);
+    const frames: Array<Record<string, unknown>> = [];
+    const closed = new Promise<number>((resolve) => socket.on('close', (code) => resolve(code)));
+    socket.on('message', (data) => frames.push(JSON.parse(data.toString()) as Record<string, unknown>));
+    await new Promise<void>((resolve, reject) => {
+      socket.on('open', () => resolve());
+      socket.on('error', reject);
+    });
+    return { socket, frames, closed };
+  };
+  /** Wait for what an assertion is about, by name (`test/CLAUDE.md`). */
+  const until = async (done: () => boolean, label: string) => {
+    const deadline = Date.now() + 3000;
+    while (!done()) {
+      if (Date.now() > deadline) throw new Error(`timed out waiting for ${label}`);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  };
+  /** Time for a frame that should not come to have come anyway — an absence
+   *  has no event of its own to wait for. */
+  const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 120));
+  const ofType = (frames: Array<Record<string, unknown>>, type: string) =>
+    frames.filter((frame) => frame.type === type);
+  /** Topics a socket has been sent, from the backlog and the live frames alike. */
+  const topicsHeard = (frames: Array<Record<string, unknown>>) =>
+    frames.flatMap((frame) => {
+      if (frame.type === 'mqttBacklog') return (frame.frames as Array<{ topic: string }>).map((f) => f.topic);
+      if (frame.type === 'mqtt' && frame.frame) return [(frame.frame as { topic: string }).topic];
+      return [];
+    });
+  const subscribe = async (watcher: Awaited<ReturnType<typeof watch>>, stream: string) => {
+    const before = ofType(watcher.frames, 'subscribed').length;
+    watcher.socket.send(JSON.stringify({ type: 'subscribe', streams: [stream] }));
+    await until(() => ofType(watcher.frames, 'subscribed').length > before, `the answer to subscribing to ${stream}`);
+    return ofType(watcher.frames, 'subscribed').at(-1)!;
+  };
+  const setRole = async (key: string, permissions: readonly string[]) => {
+    const response = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/roles/${await roleId(key)}`,
+      headers: auth(ownerToken),
+      payload: { permissions: [...permissions] },
+    });
+    expect(response.statusCode).toBe(200);
+  };
+
+  /**
+   * Every message on the broker — Zigbee2MQTT's own `bridge/info` and its log
+   * included, which the `hub.mqtt` account is deliberately not allowed to read
+   * — is `hub.mqtt`'s, the same permission `GET /settings/mqtt` asks. The
+   * socket asked it of an API key and of nobody else, so every Member and
+   * Guest could subscribe and be handed the backlog and every frame after it.
+   * Refused the way a key's subscription is: left out of `hello` and named in
+   * `unavailable`, with no listener attached. And a role that loses it while
+   * subscribed is let go of the stream and told so — the broker tap with it,
+   * which dropping the frames alone left open for as long as the window was.
+   */
+  it('gives the broker’s traffic only to a role that holds hub.mqtt', async () => {
+    const owner = await watch(ownerToken);
+    const member = await watch(memberToken);
+    const guest = await watch(guestToken);
+    for (const socket of [owner, member, guest]) {
+      await until(() => ofType(socket.frames, 'hello').length === 1, 'hello');
+    }
+    expect(ofType(owner.frames, 'hello')[0]!.streams).toContain('mqtt');
+    expect(ofType(member.frames, 'hello')[0]!.streams).not.toContain('mqtt');
+    expect(ofType(guest.frames, 'hello')[0]!.streams).not.toContain('mqtt');
+
+    // Something in the tap's buffer before anybody else asks for it, so a
+    // backlog handed to the wrong socket would carry it.
+    expect(await subscribe(owner, 'mqtt')).toMatchObject({ streams: ['mqtt'] });
+    observer.ingest('zigbee2mqtt/bridge/info', Buffer.from('{"permit_join":false}'), true);
+    await until(() => topicsHeard(owner.frames).includes('zigbee2mqtt/bridge/info'), "the owner's bridge/info");
+
+    for (const refused of [member, guest]) {
+      const answer = await subscribe(refused, 'mqtt');
+      expect(answer.streams).toEqual([]);
+      expect(answer.unavailable).toEqual(['mqtt']);
+    }
+    observer.ingest('zigbee2mqtt/bridge/logging', Buffer.from('{"level":"info","message":"x"}'));
+    await until(() => topicsHeard(owner.frames).includes('zigbee2mqtt/bridge/logging'), "the owner's log line");
+    await settle();
+    expect(ofType(member.frames, 'mqttBacklog')).toEqual([]);
+    expect(topicsHeard(member.frames)).toEqual([]);
+    expect(ofType(guest.frames, 'mqttBacklog')).toEqual([]);
+    expect(topicsHeard(guest.frames)).toEqual([]);
+
+    // Granted: the next subscription is accepted, backlog and all, with no
+    // reconnect.
+    await setRole('member', [...BUILTIN_ROLES[1].permissions, 'hub.mqtt']);
+    expect(await subscribe(member, 'mqtt')).toMatchObject({ streams: ['mqtt'] });
+    await until(() => ofType(member.frames, 'mqttBacklog').length === 1, "the member's backlog");
+    expect(topicsHeard(member.frames)).toEqual(['zigbee2mqtt/bridge/info', 'zigbee2mqtt/bridge/logging']);
+
+    // Taken away from a socket that is already subscribed, with nobody else
+    // watching: the member is let go of the stream and told so, and the tap
+    // itself is released.
+    owner.socket.send(JSON.stringify({ type: 'unsubscribe', streams: ['mqtt'] }));
+    await until(() => ofType(owner.frames, 'subscribed').length === 2, "the owner's unsubscribe");
+    expect(observer.watching).toBe(true);
+    const answered = ofType(member.frames, 'subscribed').length;
+    await setRole('member', BUILTIN_ROLES[1].permissions);
+    await until(() => ofType(member.frames, 'subscribed').length > answered, "the member's release");
+    expect(ofType(member.frames, 'subscribed').at(-1)).toEqual({
+      type: 'subscribed',
+      streams: [],
+      unavailable: ['mqtt'],
+    });
+    expect(observer.watching).toBe(false);
+    observer.ingest('zigbee2mqtt/kitchen lamp', Buffer.from('{"state":"ON"}'));
+    await settle();
+    expect(topicsHeard(member.frames)).not.toContain('zigbee2mqtt/kitchen lamp');
+    expect(topicsHeard(guest.frames)).toEqual([]);
+
+    for (const socket of [owner, member, guest]) socket.socket.close();
+  });
+
+  /** And a socket with no good token hears nothing at all, asked for or not. */
+  it('sends the broker’s traffic to no socket that has not authenticated', async () => {
+    const stranger = await watch(`gethome_${'0'.repeat(43)}`);
+    stranger.socket.send(JSON.stringify({ type: 'subscribe', streams: ['mqtt', 'ai'] }));
+    observer.ingest('zigbee2mqtt/bridge/info', Buffer.from('{"permit_join":false}'), true);
+    expect(await stranger.closed).toBe(4001);
+    expect(stranger.frames).toEqual([]);
+  });
+
+  /**
+   * The mapping agent's runs — each one starting, its steps, what it cost and
+   * how it ended — are what `GET /ai/runs` reads, behind `hub.ai`. The socket
+   * asked that of an API key only, so a Guest subscribing to `ai` heard every
+   * run in the home live. The same rule as the broker's traffic above.
+   */
+  it('gives the AI runs only to a role that holds hub.ai', async () => {
+    const member = await watch(memberToken);
+    const guest = await watch(guestToken);
+    for (const socket of [member, guest]) {
+      await until(() => ofType(socket.frames, 'hello').length === 1, 'hello');
+    }
+    expect(ofType(member.frames, 'hello')[0]!.streams).toContain('ai');
+    expect(ofType(guest.frames, 'hello')[0]!.streams).not.toContain('ai');
+
+    expect(await subscribe(member, 'ai')).toMatchObject({ streams: ['ai'] });
+    expect(await subscribe(guest, 'ai')).toMatchObject({ streams: [], unavailable: ['ai'] });
+
+    const run = (id: string) =>
+      events.emit('aiRun', {
+        phase: 'finished',
+        id,
+        at: new Date().toISOString(),
+        kind: 'assist',
+        exposesHash: '',
+        ok: true,
+        costUsd: 0.42,
+      });
+    const runsHeard = (frames: Array<Record<string, unknown>>) =>
+      ofType(frames, 'aiRun').map((frame) => (frame.event as { id: string }).id);
+
+    run('run-1');
+    await until(() => runsHeard(member.frames).includes('run-1'), "the member's run");
+    await settle();
+    expect(runsHeard(guest.frames)).toEqual([]);
+
+    // Taken away from a socket that is already subscribed: let go of, and told.
+    const answered = ofType(member.frames, 'subscribed').length;
+    await setRole('member', BUILTIN_ROLES[1].permissions.filter((key) => key !== 'hub.ai'));
+    await until(() => ofType(member.frames, 'subscribed').length > answered, "the member's release");
+    expect(ofType(member.frames, 'subscribed').at(-1)).toEqual({
+      type: 'subscribed',
+      streams: [],
+      unavailable: ['ai'],
+    });
+    run('run-2');
+    await settle();
+    expect(runsHeard(member.frames)).toEqual(['run-1']);
+
+    // Given back: the next subscription is accepted, with no reconnect.
+    await setRole('member', BUILTIN_ROLES[1].permissions);
+    expect(await subscribe(member, 'ai')).toMatchObject({ streams: ['ai'] });
+    run('run-3');
+    await until(() => runsHeard(member.frames).includes('run-3'), "the member's run after the grant");
+    expect(runsHeard(member.frames)).toEqual(['run-1', 'run-3']);
+    expect(runsHeard(guest.frames)).toEqual([]);
+
+    member.socket.close();
+    guest.socket.close();
   });
 
   // ── The escalation surface ────────────────────────────────────────────────
