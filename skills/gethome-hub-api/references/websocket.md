@@ -34,6 +34,9 @@ The first frame is `hello`, then `access`, then everything as it happens:
   `detail`, which is the protocol's own words.
 - `activity` through a key without `activity.read` carries only the key's
   member's own rows.
+- `hubStatus` also arrives when the hub stops gethome studio's services on its
+  own machine to keep itself running, carrying `studioServices.stopped`
+  (`at`, `reason`, `detail`, `units`). `reason` is an open word; show `detail`.
 - Ignore frame types you don't know.
 
 ## Optional streams

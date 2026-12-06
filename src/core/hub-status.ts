@@ -19,6 +19,7 @@ import {
   type RadioMode,
   type StandDownReason,
 } from './radio.js';
+import type { StudioServicesStatus } from './studio-services.js';
 import { readZigbeeProblem, type ZigbeeProblem } from '../adapters/zigbee/diagnosis.js';
 import { readCoordinatorPresence, type CoordinatorPresence } from '../adapters/zigbee/coordinator.js';
 import type { BleUnavailableReason } from '../adapters/matter/ble.js';
@@ -162,6 +163,20 @@ export interface HubStatusSnapshot {
      */
     settlingUntil?: number;
   };
+  /**
+   * gethome studio's services on this hub's machine, which the hub stops
+   * before it gives up a radio for memory and when its card runs low.
+   *
+   * **Presence is the capability**, the `history` and `portraits` way: absent
+   * on a hub from before this, and on one whose installer could not put the
+   * root script in place — neither can stop a service, so neither says it
+   * would. `stopped` is the last time it did, and stays until the next time,
+   * so a client can say why a service is not running.
+   *
+   * Here rather than beside `history` because it changes while the hub runs,
+   * and the `hubStatus` frame is how an app open at that moment hears it.
+   */
+  studioServices?: StudioServicesStatus;
 }
 
 export interface HubStatusReader {
@@ -267,6 +282,14 @@ export function createHubStatusReader(deps: ApiDeps): HubStatusReader {
       // In memory, not on disk — pressure is a thing that is happening rather
       // than a thing that happened, and it has to be able to stop.
       const pressure = deps.radioPressure?.pressure();
+      // From memory too, and behind a catch: this route is the health check
+      // `install.sh` gates on, and nothing it reads may throw.
+      let studioServices: StudioServicesStatus | undefined;
+      try {
+        studioServices = deps.studioServices?.describe();
+      } catch {
+        studioServices = undefined;
+      }
       return {
         zigbee: zigbeeNow,
         // What this hub can actually talk to is not the same on every machine: a
@@ -337,6 +360,7 @@ export function createHubStatusReader(deps: ApiDeps): HubStatusReader {
               },
             }
           : {}),
+        ...(studioServices !== undefined ? { studioServices } : {}),
       };
     },
   };
