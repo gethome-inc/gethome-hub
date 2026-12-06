@@ -50,8 +50,17 @@
  * congestion control, on a path built for conversation.
  */
 
-/** The live voice model. */
-export const LIVE_MODEL = 'gpt-live-1';
+/**
+ * The live voice model.
+ *
+ * `gpt-live-1.1` since December 2026: OpenAI retires `gpt-live-1` on
+ * 1 June 2027, and 1.1 is the same endpoint, the same session and the same
+ * $0.05 a minute, with better transcription and a steadier voice across
+ * languages. A hub on an older build keeps asking for `gpt-live-1` until it
+ * updates, and its voice stops on that date; no app build names the model, so
+ * nothing on a phone has to change.
+ */
+export const LIVE_MODEL = 'gpt-live-1.1';
 
 /**
  * Where a live session is created — one route for both transports.
