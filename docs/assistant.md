@@ -545,7 +545,8 @@ with it. `docs/api.md` is canonical on the phase.
 
 ## The voice
 
-The same assistant, reached by talking. **GPT-Live (`gpt-live-1`) is the voice
+The same assistant, reached by talking. **GPT-Live (`gpt-live-1.1`; `gpt-live-1` until December 2026, which OpenAI
+retires on 1 June 2027) is the voice
 layer and nothing else** — it listens and speaks at once, so it can be
 interrupted mid-sentence — and it delegates the thinking to a backend you
 choose, which is exactly the split this hub already has: the brain stays here,

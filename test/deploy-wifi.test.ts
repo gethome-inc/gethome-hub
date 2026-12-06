@@ -789,10 +789,10 @@ const MEMORY = ['192.168.0.1 02:00:00:00:00:01 1792009718', 'fe80::81b:2cff:fe3d
  * said otherwise — and the driver's bus counters in a fake debugfs; fakes for
  * everything the script asks or changes (`ip`, `nmcli`, `modprobe`, `iw`,
  * `tc`, `logger`, `systemctl`, `sleep`), and a clock the test moves. The PATH
- * holds those fakes and a handful of host tools by name and nothing else, so
- * no run can reach the machine's own `modprobe`, `systemctl` or `nmcli`, and
- * a hub with no NetworkManager is a fake left out rather than a host that
- * happens to have none.
+ * holds those fakes and, by name, the host tools the script itself runs, and
+ * nothing else, so no run can reach the machine's own `modprobe`, `systemctl`
+ * or `nmcli`, and a hub with no NetworkManager is a fake left out rather than
+ * a host that happens to have none.
  *
  * Each `run(at)` is one call at `at` seconds of uptime, the way the keep-alive
  * makes one at the end of each round. What the network does is a set of
@@ -828,16 +828,21 @@ function watchdogHub(
     path.join(dir, 'debug', 'phy0', 'counters'),
     'intrcount:    24124\nf2rxdata:     28794\nf2txdata:     14390\nfcqueued:     20035\nfc_xoff:      1\nfc_xon:       1\n',
   );
-  // The radio as sysfs shows it, made by a shell snippet so the fake
-  // `modprobe` can take it away and put it back the way a reload does — under
-  // `$name`, which a reload may change (the `radio-name` flag's contents).
-  const radio = [
-    `mkdir -p "${net}/$name/wireless" "${net}/$name/statistics" "${net}/$name/device/driver"`,
-    `ln -s "${dir}/ieee80211/phy0" "${net}/$name/phy80211"`,
-    `ln -s "${dir}/module/${driver}" "${net}/$name/device/driver/module"`,
-    `for c in rx_packets:36063 tx_packets:20050 rx_dropped:38 tx_dropped:0 tx_errors:0; do echo "\${c#*:}" > "${net}/$name/statistics/\${c%%:*}"; done`,
-  ].join('\n');
-  execFileSync('/bin/sh', ['-c', `name=wlan0\n${radio}`]);
+  // The radio as sysfs shows it, as wlan0. A reload takes it away and brings
+  // the same radio back, perhaps under another name (the `radio-name` flag's
+  // contents), so the fake `modprobe` moves it aside to `unloaded` and back
+  // rather than deleting it and building it again: see the host tools below.
+  const radio = path.join(net, 'wlan0');
+  const unloaded = path.join(dir, 'unloaded-radio');
+  execFileSync('/bin/sh', [
+    '-c',
+    [
+      `mkdir -p "${radio}/wireless" "${radio}/statistics" "${radio}/device/driver"`,
+      `ln -s "${dir}/ieee80211/phy0" "${radio}/phy80211"`,
+      `ln -s "${dir}/module/${driver}" "${radio}/device/driver/module"`,
+      `for c in rx_packets:36063 tx_packets:20050 rx_dropped:38 tx_dropped:0 tx_errors:0; do echo "\${c#*:}" > "${radio}/statistics/\${c%%:*}"; done`,
+    ].join('\n'),
+  ]);
   if (options.otherRadio) {
     mkdirSync(path.join(dir, 'module', 'iwlwifi'), { recursive: true });
     mkdirSync(path.join(net, 'wlan9', 'wireless'), { recursive: true });
@@ -871,23 +876,24 @@ function watchdogHub(
        esac`,
     );
   }
-  // A radio this cannot take away is a fake that is not doing its job, and it
-  // says so where every test looks: the radio would still be there after the
-  // reload, and the test would fail on the watchdog's answer instead.
   script_(
     path.join(bin, 'modprobe'),
     `echo "modprobe $*" >> "${calls}"
      if [ "$1" = -r ]; then
-       for d in "${net}"/*; do case "$(readlink "$d/device/driver/module" 2>/dev/null)" in
-         */brcmfmac) rm -rf "$d" || echo "the fake modprobe could not take \${d##*/} away" >> "${calls}" ;;
-       esac; done
+       for d in "${net}"/*; do
+         case "$(readlink "$d/device/driver/module" 2>/dev/null)" in
+           */brcmfmac) [ ! -e "${unloaded}" ] && mv "$d" "${unloaded}" || echo "fake modprobe could not take \${d##*/} away" >> "${calls}" ;;
+         esac
+       done
        exit 0
      fi
      name=$(cat "${dir}/radio-name" 2>/dev/null || echo wlan0)
      n=$(cat "${dir}/loads" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "${dir}/loads"
      [ -f "${dir}/radio-never-returns" ] && exit 1
      if [ -f "${dir}/radio-returns-second-time" ] && [ "$n" -lt 2 ]; then exit 0; fi
-     ${radio.split('\n').join('\n     ')}
+     if [ -e "${unloaded}" ]; then
+       [ ! -e "${net}/$name" ] && mv "${unloaded}" "${net}/$name" || echo "fake modprobe could not bring the radio back as $name" >> "${calls}"
+     fi
      [ -f "${dir}/reload-cures" ] && echo "${ANSWER}" > "${reach}"
      exit 0`,
   );
@@ -909,27 +915,23 @@ function watchdogHub(
   script_(path.join(bin, 'sleep'), 'exit 0');
   const host = path.join(dir, 'host');
   mkdirSync(host);
-  const which = (tool: string, PATH = process.env.PATH ?? ''): string | undefined => {
-    try {
-      return execFileSync('/bin/sh', ['-c', `command -v ${tool}`], { encoding: 'utf8', env: { ...process.env, PATH } }).trim() || undefined;
-    } catch {
-      return undefined;
-    }
-  };
-  // The host tools come from the system's own directories, and from the
-  // caller's PATH only where those lack one (NixOS keeps nothing there). What
-  // the caller's PATH finds first can be a shim that runs "the next one on
-  // PATH" — Claude Code's cloud sessions put such an `rm` first — and the PATH
-  // these run with has no next one: the shim failed, the fake `modprobe -r`
-  // took nothing away, and every reload read as the radio coming straight back.
-  for (const tool of ['cat', 'head', 'awk', 'readlink', 'mv', 'rm', 'mkdir', 'ln']) {
-    const found = which(tool, '/usr/bin:/bin') ?? which(tool);
-    if (found === undefined) throw new Error(`The watchdog's test hub needs \`${tool}\`, and this machine has none.`);
-    execFileSync('/bin/ln', ['-s', found, path.join(host, tool)]);
+  const which = (tool: string): string => execFileSync('/bin/sh', ['-c', `command -v ${tool}`], { encoding: 'utf8' }).trim();
+  // The host tools the script itself runs, and no others: the fakes make do
+  // with these. `command -v` can name a wrapper rather than the tool — some
+  // sandboxes put an `rm` first on the PATH that checks each call and hands
+  // it on to the next `rm` it finds — and on this PATH there is no next one,
+  // so every call fails. The fake `modprobe` used to delete the radio with
+  // `rm` and build it again with `mkdir` and `ln`, and in such a sandbox the
+  // radio never went away: five reload tests below failed there and passed in
+  // CI. A broken tool the script runs shows in the script's own results; one
+  // only a fake runs quietly stops the fake being the machine it stands in
+  // for. So a fake keeps to this list, and writes into `calls` whatever it
+  // could not do, where the assertion that depends on it will show it.
+  for (const tool of ['cat', 'head', 'awk', 'readlink', 'mv']) {
+    execFileSync('/bin/ln', ['-s', which(tool), path.join(host, tool)]);
   }
-  // By path, because the PATH the script runs with has no shell on it. Found on
-  // the caller's PATH, as before, so a contributor's own bash is the one tried.
-  const bash = which('bash') ?? 'bash';
+  // By path, because the PATH the script runs with has no shell on it.
+  const bash = which('bash');
 
   const flag = (name: string, on = true): void => {
     if (on) writeFileSync(path.join(dir, name), '');
