@@ -36,3 +36,24 @@ covers.
   the fixture rather than writing it out, or adding a fixture quietly shrinks
   the wait; and give `waitFor` a label, since "timed out waiting for condition"
   names neither the suite's problem nor yours.
+- **A fake keeps to the tools the script itself runs.** The deploy suites run
+  real scripts on a PATH of their own fakes plus a few host tools linked in by
+  name, so no run can reach the machine's own `modprobe`, `systemctl` or
+  `nmcli` — which assumes whatever `command -v` names works on its own. It may
+  not: some sandboxes put an `rm` first on the PATH that checks each call and
+  hands it on to the next `rm` it finds, and on a PATH that holds only that
+  wrapper there is no next one, so every call fails.
+  `test/deploy-wifi.test.ts`'s fake `modprobe -r` took the radio away with
+  exactly that `rm`, so in such a sandbox the radio never went away, the
+  watchdog read it as back at once, and five reload tests failed there while
+  CI passed them — set aside as "failing on `main` too", which was true and
+  explained nothing. It is the root `CLAUDE.md`'s portability trap one layer
+  over: the userland under the *fake* this time rather than under the script,
+  and green CI again saying only that CI's machine was not that one. What
+  makes it a rule is the difference between the two kinds of tool: a broken
+  one the script runs shows in the script's own results, while one only a fake
+  runs quietly stops the fake being the machine it stands in for. So that fake
+  moves the radio aside and back with `mv`, which the script needs anyway,
+  instead of deleting it with `rm` and rebuilding it with `mkdir` and `ln`; and
+  **a fake writes what it could not do into what the test asserts on**, so the
+  diff names the cause rather than a call that went missing further down.
