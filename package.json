@@ -19,9 +19,9 @@
     "db:generate": "drizzle-kit generate"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.15.0",
-    "@fastify/websocket": "^11.3.7",
-    "@homebridge/ciao": "^1.4.1",
+    "@anthropic-ai/sdk": "^1.18.0",
+    "@fastify/websocket": "^11.3.8",
+    "@homebridge/ciao": "^1.4.2",
     "@matter/main": "~0.17.9",
     "@project-chip/matter.js": "~0.17.9",
     "better-sqlite3": "^13.2.0",
