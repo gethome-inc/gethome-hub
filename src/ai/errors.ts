@@ -331,16 +331,26 @@ const CONFIG_FAILURES: readonly { match: RegExp; fix: string }[] = [
 /**
  * The sentence inside a provider's error, without the envelope.
  *
- * Both providers stringify a refusal as `<status> <body>`, and the body is
- * JSON with the useful line at `error.message`. Anything that doesn't parse is
- * returned unchanged — a message that is already prose must survive this
- * untouched, and so must one whose shape nobody here has seen.
+ * The Anthropic SDK hands the sentence over by itself as `apiMessage`, and
+ * that is read first. From 1.17 its `message` is no longer `<status> <body>`
+ * but `<status> <sentence> (request_id: …, path: …, type: …)`, which has no
+ * JSON in it to dig out, so a parse alone reported the brackets on every run
+ * log, chat note and room-picture failure. `apiMessage` is there on the
+ * versions before that too, so this does not depend on which one is installed.
+ *
+ * Anything else stringified as `<status> <body>` — an older SDK, or a body
+ * glued onto a message by hand — has JSON with the useful line at
+ * `error.message`. Anything that doesn't parse is returned unchanged — a
+ * message that is already prose must survive this untouched, and so must one
+ * whose shape nobody here has seen.
  *
  * Separate from `describeRunFailure` because the two are wanted apart: a
  * transient failure keeps the kind the classifier gave it (`rate_limited`,
  * `auth_failed`) and only wants its wording cleaned up.
  */
 export function readableFailure(error: unknown): string {
+  const apiMessage = (error as { apiMessage?: unknown } | null | undefined)?.apiMessage;
+  if (typeof apiMessage === 'string' && apiMessage.length > 0) return apiMessage;
   const text = error instanceof Error ? error.message : String(error);
   const start = text.indexOf('{');
   if (start === -1) return text;
