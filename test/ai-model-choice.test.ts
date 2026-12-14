@@ -163,17 +163,17 @@ describe.skipIf(!handle)('which model a run is given', () => {
 
   it('leaves the more thorough of OpenAI’s two alone as well', async () => {
     await settings.setAiKey('openai', 'sk-openai-key-0000');
-    await settings.setAiModel('gpt-6.2-astra', 'openai');
+    await settings.setAiModel('gpt-6.3-astra', 'openai');
     const mapper = new AiDeviceMapper(db, settings, log);
     await mapper.requestMapping(lamp, mapExposes(lamp), { force: true });
 
-    expect(new Set(modelsGiven(createOpenAiMappingAgent))).toEqual(new Set(['gpt-6.2-astra']));
+    expect(new Set(modelsGiven(createOpenAiMappingAgent))).toEqual(new Set(['gpt-6.3-astra']));
   });
 
   /**
    * **What updating a hub does to a home that chose a model this build
    * retired**: it runs the model that replaced it — Opus 5 → Opus 5.5, GPT-6.1
-   * Sol → GPT-6.2 Sol, GPT-6 Astra → GPT-6.2 Astra — and nobody has to do
+   * Sol → GPT-6.2 Sol, GPT-6.2 Astra → GPT-6.3 Astra — and nobody has to do
    * anything. GPT-5.6 Terra lands on GPT-6.2 Sol here as well, for a different
    * reason: its successor is GPT-6.1 Terra, which recognition does not offer,
    * so the walk runs off the end of the chain and recognition's default is
@@ -203,18 +203,21 @@ describe.skipIf(!handle)('which model a run is given', () => {
     expect(new Set(modelsGiven(createOpenAiMappingAgent))).toEqual(new Set(['gpt-6.2-sol']));
     expect(modelsGiven(createOpenAiMappingAgent)).not.toContain('gpt-6.1-sol');
 
-    // And the dearer rung keeps its rung: GPT-6 Astra runs GPT-6.2 Astra. The
-    // calls are counted from here, since the runs above are this test's too.
-    await resetDb(db);
-    settings = new SettingsService(db, Buffer.alloc(32).toString('base64'));
-    await settings.setAiKey('openai', 'sk-openai-key-0000');
-    await settings.setAiModel('gpt-6-astra', 'openai');
-    const before = modelsGiven(createOpenAiMappingAgent).length;
-    const astra = new AiDeviceMapper(db, settings, log);
-    await astra.requestMapping(lamp, mapExposes(lamp), { force: true });
-    const given = modelsGiven(createOpenAiMappingAgent).slice(before);
-    expect(given.length).toBeGreaterThan(0);
-    expect(new Set(given)).toEqual(new Set(['gpt-6.2-astra']));
+    // And the dearer rung keeps its rung: GPT-6.2 Astra runs GPT-6.3 Astra,
+    // and GPT-6 Astra walks there through it. The calls are counted from
+    // here, since the runs above are this test's too.
+    for (const retired of ['gpt-6.2-astra', 'gpt-6-astra']) {
+      await resetDb(db);
+      settings = new SettingsService(db, Buffer.alloc(32).toString('base64'));
+      await settings.setAiKey('openai', 'sk-openai-key-0000');
+      await settings.setAiModel(retired, 'openai');
+      const before = modelsGiven(createOpenAiMappingAgent).length;
+      const astra = new AiDeviceMapper(db, settings, log);
+      await astra.requestMapping(lamp, mapExposes(lamp), { force: true });
+      const given = modelsGiven(createOpenAiMappingAgent).slice(before);
+      expect(given.length, retired).toBeGreaterThan(0);
+      expect(new Set(given), retired).toEqual(new Set(['gpt-6.3-astra']));
+    }
   });
 
   /**
@@ -266,7 +269,8 @@ describe('which model an agent is given once its own is retired', () => {
       modelId: 'claude-sonnet-5-5',
     });
     expect(effectiveAgentModel('gpt-6.1-sol', both)).toEqual({ provider: 'openai', modelId: 'gpt-6.2-sol' });
-    expect(effectiveAgentModel('gpt-6-astra', both)).toEqual({ provider: 'openai', modelId: 'gpt-6.2-astra' });
+    expect(effectiveAgentModel('gpt-6.2-astra', both)).toEqual({ provider: 'openai', modelId: 'gpt-6.3-astra' });
+    expect(effectiveAgentModel('gpt-6-astra', both)).toEqual({ provider: 'openai', modelId: 'gpt-6.3-astra' });
     // Down a chain again: GPT-5.6 Sol was replaced by GPT-6 Sol, which GPT-6.1
     // Sol and then GPT-6.2 Sol have replaced in turn.
     expect(effectiveAgentModel('gpt-6-sol', both)).toEqual({ provider: 'openai', modelId: 'gpt-6.2-sol' });
@@ -331,6 +335,7 @@ describe('the model table', () => {
       'claude-sonnet-4-6',
     ],
     openai: [
+      'gpt-6.3-astra',
       'gpt-6.2-astra',
       'gpt-6.2-sol',
       'gpt-6-astra',
@@ -411,7 +416,7 @@ describe('the agents’ tiers, read across the vendors', () => {
 
   it('answers each of today’s models with the other vendor’s on its tier, both ways round', () => {
     const pairs = [
-      ['claude-fable-5-2', 'gpt-6.2-astra'],
+      ['claude-fable-5-2', 'gpt-6.3-astra'],
       ['claude-opus-5-5', 'gpt-6.2-sol'],
       ['claude-sonnet-5-5', 'gpt-6.1-terra'],
       ['claude-haiku-5-5', 'gpt-6-luna'],
@@ -494,7 +499,7 @@ describe('naming a model that has already run', () => {
   it('uses the model’s own name while it is offered', () => {
     expect(modelLabel('anthropic', 'claude-opus-5-5')).toBe('Opus 5.5');
     expect(modelLabel('openai', 'gpt-6.2-sol')).toBe('GPT-6.2 Sol');
-    expect(modelLabel('openai', 'gpt-6.2-astra')).toBe('GPT-6.2 Astra');
+    expect(modelLabel('openai', 'gpt-6.3-astra')).toBe('GPT-6.3 Astra');
   });
 
   /**
@@ -553,8 +558,10 @@ describe('naming a model that has already run', () => {
     expect(modelLabel('openai', 'gpt-6-sol')).toBe('GPT-6 Sol');
     expect(effectiveModel('openai', 'gpt-6.1-sol')).toBe('gpt-6.2-sol');
     expect(modelLabel('openai', 'gpt-6.1-sol')).toBe('GPT-6.1 Sol');
-    expect(effectiveModel('openai', 'gpt-6-astra')).toBe('gpt-6.2-astra');
+    expect(effectiveModel('openai', 'gpt-6-astra')).toBe('gpt-6.3-astra');
     expect(modelLabel('openai', 'gpt-6-astra')).toBe('GPT-6 Astra');
+    expect(effectiveModel('openai', 'gpt-6.2-astra')).toBe('gpt-6.3-astra');
+    expect(modelLabel('openai', 'gpt-6.2-astra')).toBe('GPT-6.2 Astra');
     // The same for a chat on the cheaper tier: it ran on Sonnet 5, whatever
     // runs in its place now.
     expect(effectiveAgentModel('claude-sonnet-5', { anthropic: true, openai: true })?.modelId).toBe(

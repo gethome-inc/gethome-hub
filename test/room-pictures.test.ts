@@ -609,7 +609,7 @@ describe('the reader', () => {
       expect(await homeLocator(settings)()).toEqual(both);
 
       await settings.setMappingProvider('openai');
-      await settings.setAiModel('gpt-6.2-astra', 'openai');
+      await settings.setAiModel('gpt-6.3-astra', 'openai');
       expect(await homeLocator(settings)()).toEqual(both);
     });
 
