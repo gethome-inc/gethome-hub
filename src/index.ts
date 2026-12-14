@@ -10,6 +10,8 @@ import { HubEventBus } from './core/bus.js';
 import { ActivityService } from './core/activity.js';
 import { HistoryService } from './core/history.js';
 import { PortraitService } from './portraits/store.js';
+import { PanelService } from './panels/store.js';
+import { CameraProxy } from './cameras/proxy.js';
 import { RoomPictureService } from './room-pictures/store.js';
 import { PhotoStore } from './photos/store.js';
 import { watchUpdateOutcomes } from './core/update.js';
@@ -23,12 +25,14 @@ import { readWifiCountry, readWifiCredentials } from './core/wifi.js';
 import { DeviceRegistry } from './core/registry.js';
 import { AiRunLog } from './core/ai-runs.js';
 import { MqttObserver } from './core/mqtt-observer.js';
+import { MqttDeviceAccounts } from './core/mqtt-device-accounts.js';
 import { brokerCredentials } from './mqtt-auth.js';
 import { PermitJoinService } from './core/permit-join.js';
 import { activityForLifecycleEvent, normalizeBridgeEvent } from './core/zigbee-events.js';
 import { buildServer } from './api/server.js';
 import { MdnsAdvertiser } from './mdns/advertiser.js';
 import { createRadioPressureWatch, type RadioPressureWatch } from './core/radio-pressure.js';
+import { StudioServices, studioServicesStoppedMessage } from './core/studio-services.js';
 import { lazyAiAssist } from './ai/lazy.js';
 import { MappingLibrary } from './ai/library.js';
 import { AutomationStore } from './automations/store.js';
@@ -149,6 +153,14 @@ async function main(): Promise<void> {
     photos,
   );
 
+  // The panels on devices' pages, the portraits' shape: files under the data
+  // directory with a row each, indexed in memory at boot because the device
+  // wire that carries them is built synchronously.
+  const panels = new PanelService(db, events, config.DATA_DIR, log.child({ module: 'panels' }));
+  await panels.load();
+  // The camera proxy keeps nothing but the streams it is relaying right now;
+  // the server closes them when it closes.
+  const cameras = new CameraProxy({ log: log.child({ module: 'cameras' }) });
   // The pictures of the home's rooms — built here rather than inside the API so
   // the photos they keep are reconciled against them at boot, below.
   const roomPictures = new RoomPictureService(
@@ -313,6 +325,25 @@ async function main(): Promise<void> {
 
   let radioPressure: RadioPressureWatch | undefined;
 
+  // gethome studio's services on this machine, which go before anything of the
+  // hub's own: the memory watch below stops them before a radio, and this
+  // watches the card for the hub's next update. It asks a root script to stop
+  // them and says so afterwards — the record first, so `GET /hub` answers it,
+  // then the row and the frame. `memberId` is absent for the reason the radio
+  // stand-down's is: nobody did this.
+  const studioServices = new StudioServices({
+    dataDir: config.DATA_DIR,
+    log: log.child({ module: 'studio-services' }),
+    onStopped: async (stop) => {
+      await activity.record({
+        kind: 'hub.services-stopped',
+        message: studioServicesStoppedMessage(stop.reason),
+        data: { reason: stop.reason, detail: stop.detail, units: stop.units },
+      });
+      events.emit('hubStatusChanged');
+    },
+  });
+
   // Somebody standing in front of a device: a Matter pairing in flight, or the
   // Zigbee network open for joining. Neither the radio watch's retry nor an
   // automatic update restarts the hub in the middle of one.
@@ -354,6 +385,17 @@ async function main(): Promise<void> {
   });
   updateOutcomes.start();
 
+  // The devices that hold a broker account of their own. Built here rather
+  // than left to the server so the list can be settled against the broker once
+  // the API is up, and so its one timer is stopped with everything else.
+  const mqttDeviceAccounts = new MqttDeviceAccounts({
+    db,
+    dataDir: config.DATA_DIR,
+    events,
+    reserved: [config.MQTT_USERNAME, config.MQTT_INTEGRATION_USERNAME],
+    log: log.child({ module: 'mqtt-accounts' }),
+  });
+
   const app = await buildServer({
     db,
     log,
@@ -365,6 +407,8 @@ async function main(): Promise<void> {
     activity,
     history,
     portraits,
+    panels,
+    cameras,
     settings,
     home: homeService,
     hubId: secret.hubId,
@@ -376,6 +420,7 @@ async function main(): Promise<void> {
     // slow radio cannot hold port 8420 closed), and the watch needs to know
     // which radios came up. One indirection is cheaper than moving either.
     radioPressure: { pressure: () => radioPressure?.pressure() },
+    studioServices,
     z2mDataDir: config.Z2M_DATA_DIR,
     zigbeeEnvFile: config.ZIGBEE_ENV_FILE,
     mqtt: {
@@ -410,6 +455,7 @@ async function main(): Promise<void> {
     ...(build ? { build } : {}),
     ...(matter ? { matter } : {}),
     ...(zigbee ? { zigbee } : {}),
+    mqttDeviceAccounts,
     ...(mqttObserver ? { mqttObserver } : {}),
   });
 
@@ -422,6 +468,11 @@ async function main(): Promise<void> {
   log.info(
     `API listening on ${config.BIND_ADDRESS}:${config.PORT} (hub ${secret.hubId}).`,
   );
+
+  // After the API is up, and not awaited: it writes one small file when the
+  // broker's accounts and the table have parted, and nothing about starting
+  // the hub waits on a broker. It never throws.
+  void mqttDeviceAccounts.reconcile();
 
   let mdns: MdnsAdvertiser | null = null;
   if (config.MDNS) {
@@ -520,8 +571,14 @@ async function main(): Promise<void> {
     // Pressure is news on every board, so this reaches every app whatever the
     // hardware — on a Pi 5 it is the *whole* of what the hub does about it.
     onPressure: () => events.emit('hubStatusChanged'),
+    // Studio's services go first: a starved board stops them before it hands
+    // a radio back, and the radio follows only if it is still short after.
+    studioServices,
   });
   radioPressure.start();
+  // The card, every few minutes — and any answer the root script gave while
+  // the hub was restarting, written down and said now.
+  studioServices.start();
 
   const stopping = { value: false };
   const shutdown = async (signal: string) => {
@@ -529,7 +586,9 @@ async function main(): Promise<void> {
     stopping.value = true;
     log.info(`${signal} received, shutting down…`);
     permitJoin.stop();
+    mqttDeviceAccounts.stop();
     radioPressure?.stop();
+    studioServices.close();
     updateOutcomes.stop();
     photos.stop();
     for (const stop of stopChatSweeps) stop();

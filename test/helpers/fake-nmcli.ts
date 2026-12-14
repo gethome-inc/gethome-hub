@@ -187,18 +187,33 @@ export function callsOf(m: Machine): string[][] {
 
 /**
  * Stand in for `gethome-wifi.path`: run the script whenever the hub leaves a
- * request, until stopped. Asynchronous, so a route can be waiting on the
- * outcome while the script produces it.
+ * request, one run at a time, until stopped. Asynchronous, so a route can be
+ * waiting on the outcome while the script produces it.
+ *
+ * **Stopping waits for a run already under way**, and the promise it returns
+ * is what says that run has ended. Clearing the timer only stops new runs:
+ * the script looks for a request once more before it leaves and applies one
+ * it finds, and the routes suite gives every test the same data directory,
+ * so a run still finishing one test's change picks up whatever the next test
+ * asks for and answers it. Given a slow tail — a `sleep` before that last
+ * look — it turned the suite's 202 into a 200. Await it in every hook that
+ * stops a watcher, and before writing a request that nothing may answer.
  */
-export function watchForRequests(m: Machine, env: Record<string, string> = {}): () => void {
+export function watchForRequests(m: Machine, env: Record<string, string> = {}): () => Promise<void> {
   const request = path.join(m.data, 'wifi', 'request');
-  let running = false;
+  // The run under way, settled once the script has exited, however it went.
+  let running: Promise<void> | undefined;
   const timer = setInterval(() => {
     if (running || !existsSync(request)) return;
-    running = true;
-    execFile('bash', [WIFI_NETWORKS_SCRIPT, '--quiet'], { env: scriptEnv(m, env) }, () => {
-      running = false;
+    running = new Promise<void>((resolve) => {
+      execFile('bash', [WIFI_NETWORKS_SCRIPT, '--quiet'], { env: scriptEnv(m, env) }, () => {
+        running = undefined;
+        resolve();
+      });
     });
   }, 20);
-  return () => clearInterval(timer);
+  return async () => {
+    clearInterval(timer);
+    await running;
+  };
 }
