@@ -206,7 +206,11 @@ domains — update them in the same change.
   `diagnosis.ts`'s rule one module over: an SDK error's `message` is the status
   with the whole JSON body glued to it, so a device row in Studio read
   `400 {"type":"error","error":{…}}` with the one useful sentence in the middle
-  of it. `describeRunFailure` digs that sentence out and, for a refusal that is
+  of it. (From SDK 1.17 the message is the sentence with the request id, path
+  and type in brackets instead, and no JSON to dig into — which is why
+  `readableFailure` reads the error's own `apiMessage` first, and why
+  `test/ai-retry.test.ts` builds the SDK's real `APIError` rather than a string
+  copied from one version.) `describeRunFailure` digs that sentence out and, for a refusal that is
   really a *setting*, adds the fix and records `config` — today the one entry is
   an identity-linked Anthropic key, which must name a workspace on every request
   and which the hub deliberately does not choose for anybody. Same three rules
