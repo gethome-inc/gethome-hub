@@ -63,7 +63,7 @@ domains — update them in the same change.
   lopsided because a descriptor is cached per device *model* and shapes every
   unit of it the home ever meets until somebody remaps; a few cents on a job
   that runs a handful of times in a hub's life does not buy that risk. That is
-  an argument about *cheaper* models, so OpenAI offers GPT-6.2 Astra above
+  an argument about *cheaper* models, so OpenAI offers GPT-6.3 Astra above
   GPT-6.2 Sol and Anthropic offers Fable 5.2 above Opus 5.5 — and the test pins
   the invariant, not a count. The half that is easy to miss is
   **`effectiveModel`: a stored model counts only while it is still offered**,
@@ -77,7 +77,7 @@ domains — update them in the same change.
   rather than three (`MODELS` in `models.ts`: a row per model the hub has ever
   run, carrying its price, its name and the model that replaced it — Opus 5 →
   Opus 5.5, Sonnet 5 → Sonnet 5.5, GPT-5.6 Sol → GPT-6 Sol → GPT-6.1 Sol →
-  GPT-6.2 Sol, GPT-6 Astra → GPT-6.2 Astra,
+  GPT-6.2 Sol, GPT-6 Astra → GPT-6.2 Astra → GPT-6.3 Astra,
   GPT-5.6 Terra → GPT-6.1 Terra). Three rules, and **a tier keeps its tier**
   beside them: a Sonnet's successor is the next Sonnet and a Terra's the next
   Terra, pointing at the nearest rung only while the vendor has nothing on its
@@ -110,7 +110,7 @@ domains — update them in the same change.
   `AGENT_MAX_BUDGET_USD` per recognition run, `ASSISTANT_MAX_BUDGET_USD` and
   `AUTOMATION_MAX_BUDGET_USD` per conversation — was sized against Opus 5's
   $5/$25, and `budgetScale(modelId)` stretches it for a model priced above that
-  (Fable 5.2 and GPT-6.2 Astra ×1.6; GPT-6 Astra, no longer offered, ×2). Without it the most thorough model a home
+  (Fable 5.2 and GPT-6.3 Astra ×1.6; GPT-6 Astra, no longer offered, ×2). Without it the most thorough model a home
   could pick would be the one stopped part way through the work; a cheaper model keeps
   the same ceiling, never a tighter one. A new cap goes through it too.
   **And what is measured against them is priced a request at a time**: every
@@ -206,7 +206,11 @@ domains — update them in the same change.
   `diagnosis.ts`'s rule one module over: an SDK error's `message` is the status
   with the whole JSON body glued to it, so a device row in Studio read
   `400 {"type":"error","error":{…}}` with the one useful sentence in the middle
-  of it. `describeRunFailure` digs that sentence out and, for a refusal that is
+  of it. (From SDK 1.17 the message is the sentence with the request id, path
+  and type in brackets instead, and no JSON to dig into — which is why
+  `readableFailure` reads the error's own `apiMessage` first, and why
+  `test/ai-retry.test.ts` builds the SDK's real `APIError` rather than a string
+  copied from one version.) `describeRunFailure` digs that sentence out and, for a refusal that is
   really a *setting*, adds the fix and records `config` — today the one entry is
   an identity-linked Anthropic key, which must name a workspace on every request
   and which the hub deliberately does not choose for anybody. Same three rules
@@ -813,7 +817,7 @@ domains — update them in the same change.
   runs, so a member whose role cannot hand a job over gets a sentence the model
   reads out rather than a capability silently absent.
   **The agents' model list is its own** (`AGENT_MODELS` — Fable 5.2, Opus 5.5,
-  Sonnet 5.5 and Haiku 5.5 on Anthropic, GPT-6.2 Astra, GPT-6.2 Sol, GPT-6.1
+  Sonnet 5.5 and Haiku 5.5 on Anthropic, GPT-6.3 Astra, GPT-6.2 Sol, GPT-6.1
   Terra and GPT-6 Luna on OpenAI: the same four rungs on both), and the
   mapper's list stays strong-only: a descriptor is
   cached against a device model and shapes every unit of it for ever, while a

@@ -277,6 +277,27 @@ const MODELS: Readonly<Record<AiProvider, Readonly<Record<string, KnownModel>>>>
     },
   },
   openai: {
+    // GPT-6.2 Astra's price exactly, as OpenAI announced it: $8/$40, a cached
+    // read at a twentieth ($0.40, and $0.80 past 272K), a write at the usual
+    // 1.25×, and GPT-6's long-prompt line at 272K (checked 14 December 2026).
+    // Released on 11 December 2026, with no Sol, Terra or Luna beside it, so it
+    // replaces GPT-6.2 Astra on the top rung alone. OpenAI's migration from GPT-6.2 Astra is the
+    // model id and nothing else for a request like these: the Responses API
+    // with hosted web search, function tools and images, `store: false` with
+    // encrypted reasoning, and `reasoning.effort` low, medium and high. What it
+    // drops is Pro mode (`reasoning.mode: 'pro'`) and the Ultrafast service
+    // tier, and nothing here sends either. What it adds is opt-in and not used:
+    // audio and video input, and persistent reasoning, which needs a `clock`
+    // tool and `reasoning.experimental.persistent` and lets one turn run for a
+    // day — the opposite of a loop with a watchdog. GPT-6.2's wire changes hold
+    // on it too (see GPT-6.2 Astra's row below), which is why the system prompt
+    // goes in `input` rather than `instructions`.
+    'gpt-6.3-astra': {
+      label: 'GPT-6.3 Astra',
+      price: { inputPerMTok: 8, outputPerMTok: 40, cacheReadMultiplier: 0.05, longPrompt: GPT_6_LONG_PROMPT },
+      images: true,
+      tier: 'top',
+    },
     // $8/$40 — a fifth below GPT-6 Astra's $10/$50 — with a cached read at a
     // twentieth ($0.40) and a write at the usual 1.25× (list prices, checked
     // 27 November 2026), and GPT-6's long-prompt rates past 272K. Released on
@@ -290,15 +311,18 @@ const MODELS: Readonly<Record<AiProvider, Readonly<Record<string, KnownModel>>>>
     // of `input` instead (`developerMessage` in `openai-wire.ts`). And an
     // edit to an earlier item drops the reasoning carried with it, which no
     // loop here makes: every conversation is only ever appended to.
+    // Still served, and replaced in the picker by GPT-6.3 Astra, which is the
+    // same price and stronger, so nothing a home chose is lost by moving.
     'gpt-6.2-astra': {
       label: 'GPT-6.2 Astra',
       price: { inputPerMTok: 8, outputPerMTok: 40, cacheReadMultiplier: 0.05, longPrompt: GPT_6_LONG_PROMPT },
       images: true,
-      tier: 'top',
+      successor: 'gpt-6.3-astra',
     },
     // GPT-6.1 Sol's price and its twentieth for a cached read ($0.10), and the
     // same requests as GPT-6.2 Astra beside it. OpenAI's Sol tier from 17
-    // November 2026, and stronger than GPT-6.1 Sol for the same money.
+    // November 2026, and stronger than GPT-6.1 Sol for the same money. GPT-6.3
+    // brought no Sol, so it is still the rung below GPT-6.3 Astra.
     'gpt-6.2-sol': {
       label: 'GPT-6.2 Sol',
       price: { inputPerMTok: 2, outputPerMTok: 10, cacheReadMultiplier: 0.05, longPrompt: GPT_6_LONG_PROMPT },
@@ -436,7 +460,7 @@ export const PROVIDER_MODELS: Readonly<
   openai: {
     default: 'gpt-6.2-sol',
     choices: [
-      offer('openai', 'gpt-6.2-astra', 'OpenAI’s most thorough, at four times Sol’s price.'),
+      offer('openai', 'gpt-6.3-astra', 'OpenAI’s most thorough, at four times Sol’s price.'),
       offer('openai', 'gpt-6.2-sol', 'Thorough, at a quarter of Astra’s price.', true),
     ],
   },
@@ -454,7 +478,7 @@ export const PROVIDER_MODELS: Readonly<
  * a fortieth of it, GPT-6.1 Terra at half Sol's and GPT-6 Luna at a twentieth
  * of it — four rungs a vendor, the same ladder on both (`AgentTier`, which
  * `agentCounterpart` reads across) — with the dearest of each vendor's above
- * the default, Fable 5.2 and GPT-6.2 Astra, as recognition offers them.
+ * the default, Fable 5.2 and GPT-6.3 Astra, as recognition offers them.
  *
  * **One table for both agents, and two stored columns.** It was
  * `ASSISTANT_MODELS`, and the automations agent read `ai_model` — the
@@ -480,7 +504,7 @@ export const AGENT_MODELS: Readonly<
   openai: {
     default: 'gpt-6.2-sol',
     choices: [
-      offer('openai', 'gpt-6.2-astra', 'OpenAI’s most capable, at four times Sol’s price.'),
+      offer('openai', 'gpt-6.3-astra', 'OpenAI’s most capable, at four times Sol’s price.'),
       offer('openai', 'gpt-6.2-sol', 'Nearly as capable as Astra, at a quarter of the price.', true),
       offer('openai', 'gpt-6.1-terra', 'Quicker, and half the price of Sol.'),
       offer('openai', 'gpt-6-luna', 'The quickest and cheapest. Fine for simple requests.'),
@@ -614,7 +638,7 @@ export const TITLE_MODELS: Readonly<Record<AiProvider, string>> = {
  * (`room-pictures/store.ts`'s `homeLocator`).
  *
  * **Never recognition's model.** It read on whatever recognition ran on, which
- * made a home that chose Fable 5.2 or GPT-6.2 Astra for its mappings pay their
+ * made a home that chose Fable 5.2 or GPT-6.3 Astra for its mappings pay their
  * price for a few points on a picture — and that list is strong-only for a
  * reason that is not this job's: a mapping is cached against a device model
  * for good, while a point in the wrong place is one drag from right and is
@@ -975,7 +999,7 @@ export function estimateCostUsd(model: string, usage: TokenUsage): number {
  * Every cap here — a recognition run's, an assistant conversation's, an
  * automations conversation's — was sized against Opus 5 at $5/$25, as "a run
  * that has spent this much has gone wrong". A model priced above that buys less
- * work for the same money, so on Fable 5.2 or GPT-6.2 Astra (both $8/$40) a
+ * work for the same money, so on Fable 5.2 or GPT-6.3 Astra (both $8/$40) a
  * fixed cap would stop a perfectly healthy run at five eighths of the work it
  * allows everywhere else, and a paid run would end unfinished —
  * somebody would have chosen the most thorough model and got the least done.

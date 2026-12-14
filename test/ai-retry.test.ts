@@ -1,5 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { pino } from 'pino';
+import Anthropic from '@anthropic-ai/sdk';
 import { SettingsService } from '../src/core/settings.js';
 import { AiDeviceMapper } from '../src/ai/mapper.js';
 import { AiUnavailableError, describeRunFailure, readableFailure } from '../src/ai/errors.js';
@@ -74,6 +75,31 @@ describe('what a failed run is recorded as', () => {
     const { kind, message } = describeRunFailure(new Error('the agent gave up after 40 turns'));
     expect(kind).toBe('run_failed');
     expect(message).toBe('the agent gave up after 40 turns');
+  });
+
+  /**
+   * The SDK's own error rather than a string written out here: the one above
+   * is what 1.15 threw, and from 1.17 the message is the sentence with the
+   * request's id, path and type in brackets after it. A test that only ever
+   * builds the old string cannot notice the SDK moving under it.
+   */
+  it('reads the sentence off the SDK’s own error, whatever its message looks like', () => {
+    const sentence =
+      'anthropic-workspace-id is required when authenticating with an identity-linked API key; ' +
+      'send the id of the workspace this request acts in.';
+    const error = Anthropic.APIError.generate(
+      400,
+      { type: 'error', error: { type: 'invalid_request_error', message: sentence }, request_id: 'req_1' },
+      undefined,
+      new Headers({ 'request-id': 'req_1' }),
+      { request: { method: 'post', url: 'https://api.anthropic.com/v1/messages' } },
+    );
+    expect(readableFailure(error)).toBe(sentence);
+    const { kind, message } = describeRunFailure(error);
+    expect(kind).toBe('config');
+    expect(message).toContain('anthropic-workspace-id is required');
+    expect(message).not.toContain('req_1');
+    expect(message).not.toContain('/v1/messages');
   });
 
   it('leaves a message that is already prose alone', () => {
