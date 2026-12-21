@@ -310,35 +310,14 @@ this review.
 
 ## After a pull request merges, its branch is deleted
 
-**Once a pull request is merged, delete its branch on GitHub straight away**,
-without asking, as part of the merge rather than as tidying up later:
-`gh api -X DELETE repos/gethome-inc/gethome-hub/git/refs/heads/<branch>`, or
-the button on the pull request. It is not about a long branch list. Every pushed
-branch has a `bundle-<branch>` prerelease, and anybody can install that bundle
-with `--branch`. `bundle-cleanup.yml` removes the bundle when the branch is
-deleted. Its weekly sweep only removes bundles whose branch is gone, so a branch
-left standing keeps its bundle for ever: an installable build of something
-`main` has already moved past. The limits:
-- Only a branch whose pull request GitHub reports as merged (`merged: true` on
-  `pulls/<n>`). Being closed is not the same thing, and a squash merge leaves
-  the branch's own commits out of `main`, so comparing commits proves nothing.
-- Only while the branch still ends at the commit that was merged. That commit is
-  `headRefOid` in `gh pr view <n> --json state,headRefOid`; compare it with
-  `gh api repos/gethome-inc/gethome-hub/git/ref/heads/<branch> --jq .object.sha`,
-  never with a local `origin/<branch>`, which may be stale. Anything pushed since
-  is in no pull request: keep the branch and say so.
-- Never `main`, and never a branch whose pull request is still open. If another
-  open pull request is based on the branch (`gh pr list --base <branch>`), point
-  that one at the merged one's base first, with `gh pr edit <n> --base <base>`.
-- Further work on the same feature starts a fresh branch from `main`, rather
-  than continuing the merged one.
-- The worktree it used and the local branch go too, in that order and from
-  another checkout: `git worktree remove <path>`, then `git branch -d <branch>`.
-  Never force either. `worktree remove` deletes ignored files without a word, and
-  `data/` is the whole database of a hub somebody ran there, so look first, with
-  `git -C <path> status --ignored`: if it lists anything but `node_modules/` and
-  `dist/`, keep the worktree and say so. `-d` can refuse a branch that is safely
-  merged, when another branch is checked out: leave that one and say so.
+**GitHub deletes a pull request's branch when it merges**, and that setting
+stays on. Every pushed branch has a `bundle-<branch>` prerelease that anybody can
+install with `--branch`, and `bundle-cleanup.yml` removes it only once the branch
+is gone. Further work on the same feature starts a fresh branch from `main`.
+
+The local worktree is yours to remove, then the branch, never by force. Look
+first with `git -C <path> status --ignored`: `git worktree remove` deletes
+ignored files without a word, a hub's `data/` included.
 
 ## Architecture: the boundaries that matter
 
