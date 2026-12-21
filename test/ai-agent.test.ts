@@ -322,19 +322,24 @@ describe('supported models', () => {
    * stays known so a hub that stored it keeps working, and stays out of
    * `choices` so nothing new picks it up.
    */
-  it('pins Opus 5.5, Astra and Sol by their explicit ids', () => {
+  it('pins Opus 5.6, Astra and Sol by their explicit ids', () => {
     expect(PROVIDER_MODELS.anthropic.choices.map((choice) => choice.id)).toEqual([
       'claude-fable-5-2',
-      'claude-opus-5-5',
+      'claude-opus-5-6',
     ]);
     expect(PROVIDER_MODELS.openai.choices.map((choice) => choice.id)).toEqual(['gpt-6.3-astra', 'gpt-6.2-sol']);
-    expect(defaultModelFor('anthropic')).toBe('claude-opus-5-5');
+    expect(defaultModelFor('anthropic')).toBe('claude-opus-5-6');
     expect(defaultModelFor('openai')).toBe('gpt-6.2-sol');
 
     // Retired from the picker, still known: a run recorded months ago names
     // the model it ran on, and a stored setting naming one must still be taken.
     expect(isSupportedModel('claude-opus-5', 'anthropic')).toBe(true);
     expect(isSupportedModel('claude-sonnet-5', 'anthropic')).toBe(true);
+    for (const id of ['claude-opus-5-5', 'claude-sonnet-5-5']) {
+      expect(isSupportedModel(id, 'anthropic')).toBe(true);
+      expect(PROVIDER_MODELS.anthropic.choices.some((choice) => choice.id === id)).toBe(false);
+      expect(AGENT_MODELS.anthropic.choices.some((choice) => choice.id === id)).toBe(false);
+    }
     expect(isSupportedModel('gpt-5.6-sol', 'openai')).toBe(true);
     expect(isSupportedModel('gpt-5.6-terra', 'openai')).toBe(true);
     expect(isSupportedModel('gpt-6-sol', 'openai')).toBe(true);
@@ -376,8 +381,9 @@ describe('supported models', () => {
    * always the default.
    */
   it('runs a stored model only while it is still offered, and succeeds a retired one', () => {
-    expect(effectiveModel('anthropic', 'claude-opus-5')).toBe('claude-opus-5-5');
-    expect(effectiveModel('anthropic', 'claude-opus-4-6')).toBe('claude-opus-5-5');
+    expect(effectiveModel('anthropic', 'claude-opus-5')).toBe('claude-opus-5-6');
+    expect(effectiveModel('anthropic', 'claude-opus-4-6')).toBe('claude-opus-5-6');
+    expect(effectiveModel('anthropic', 'claude-opus-5-5')).toBe('claude-opus-5-6');
     // GPT-6.1 Sol is replaced by GPT-6.2 Sol, and GPT-6 Sol and GPT-5.6 Sol,
     // which it had replaced in turn, walk on down the same chain. GPT-6.2
     // Astra is replaced by GPT-6.3 Astra, on its own rung, and GPT-6 Astra
@@ -393,24 +399,24 @@ describe('supported models', () => {
     // The bare alias was never offered, so it was never a preference either.
     expect(effectiveModel('openai', 'gpt-5.6')).toBe('gpt-6.2-sol');
     // Offered to the agents and not here: the default, never the cheap tier.
-    expect(effectiveModel('anthropic', 'claude-sonnet-5-5')).toBe('claude-opus-5-5');
-    expect(effectiveModel('anthropic', 'claude-haiku-5-5')).toBe('claude-opus-5-5');
+    expect(effectiveModel('anthropic', 'claude-sonnet-5-6')).toBe('claude-opus-5-6');
+    expect(effectiveModel('anthropic', 'claude-haiku-5-5')).toBe('claude-opus-5-6');
     expect(effectiveModel('openai', 'gpt-6-luna')).toBe('gpt-6.2-sol');
-    // Nor at the end of a chain: Sonnet 5 is succeeded by Sonnet 5.5, which
+    // Nor at the end of a chain: Sonnet 5 is succeeded by Sonnet 5.6, which
     // this list does not offer either.
-    expect(effectiveModel('anthropic', 'claude-sonnet-5')).toBe('claude-opus-5-5');
+    expect(effectiveModel('anthropic', 'claude-sonnet-5')).toBe('claude-opus-5-6');
 
     // A model still on the list is still honoured, and so is silence.
-    expect(effectiveModel('anthropic', 'claude-opus-5-5')).toBe('claude-opus-5-5');
+    expect(effectiveModel('anthropic', 'claude-opus-5-6')).toBe('claude-opus-5-6');
     expect(effectiveModel('openai', 'gpt-6.3-astra')).toBe('gpt-6.3-astra');
     expect(effectiveModel('anthropic', 'claude-fable-5-2')).toBe('claude-fable-5-2');
     // Fable 5.1 keeps its rung: it walks to Fable 5.2, never down to Opus.
     expect(effectiveModel('anthropic', 'claude-fable-5-1')).toBe('claude-fable-5-2');
-    expect(effectiveModel('anthropic', null)).toBe('claude-opus-5-5');
-    expect(effectiveModel('anthropic', undefined)).toBe('claude-opus-5-5');
+    expect(effectiveModel('anthropic', null)).toBe('claude-opus-5-6');
+    expect(effectiveModel('anthropic', undefined)).toBe('claude-opus-5-6');
     // Nothing a stranger could put in the column becomes a model either — and
     // a successor never crosses to another vendor's list.
-    expect(effectiveModel('anthropic', 'gpt-5.6-sol')).toBe('claude-opus-5-5');
+    expect(effectiveModel('anthropic', 'gpt-5.6-sol')).toBe('claude-opus-5-6');
   });
 
   it('keeps the two allowlists apart, so a model cannot be sent to the wrong API', () => {
@@ -435,14 +441,14 @@ describe('supported models', () => {
     // 1M input + 1M output on Opus-tier list prices.
     const cost = estimateCostUsd('claude-opus-5', { input_tokens: 1_000_000, output_tokens: 1_000_000 });
     expect(cost).toBeCloseTo(30, 5);
-    // Opus 5.5 is $4/$20.
-    expect(
-      estimateCostUsd('claude-opus-5-5', { input_tokens: 1_000_000, output_tokens: 1_000_000 }),
-    ).toBeCloseTo(24, 5);
-    // Sonnet 5.5 kept Sonnet 5's $2/$10.
-    expect(
-      estimateCostUsd('claude-sonnet-5-5', { input_tokens: 1_000_000, output_tokens: 1_000_000 }),
-    ).toBeCloseTo(12, 5);
+    // Opus 5.6 kept Opus 5.5's $4/$20, and Sonnet 5.6 and 5.5 kept Sonnet 5's
+    // $2/$10. The retired pair still has runs to price.
+    for (const id of ['claude-opus-5-6', 'claude-opus-5-5']) {
+      expect(estimateCostUsd(id, { input_tokens: 1_000_000, output_tokens: 1_000_000 })).toBeCloseTo(24, 5);
+    }
+    for (const id of ['claude-sonnet-5-6', 'claude-sonnet-5-5']) {
+      expect(estimateCostUsd(id, { input_tokens: 1_000_000, output_tokens: 1_000_000 })).toBeCloseTo(12, 5);
+    }
     // Fable 5.1 is GPT-6 Astra's $10/$50, and Fable 5.2 a fifth less, $8/$40 —
     // as GPT-6.2 Astra is.
     expect(
@@ -512,7 +518,7 @@ describe('supported models', () => {
       }),
     ).toBeCloseTo(0.0000005 + 0.005 + 0.025, 7);
     // Every other Claude is one price across its whole window.
-    expect(estimateCostUsd('claude-opus-5-5', { input_tokens: 900_000 })).toBeCloseTo(3.6, 5);
+    expect(estimateCostUsd('claude-opus-5-6', { input_tokens: 900_000 })).toBeCloseTo(3.6, 5);
   });
 
   it('bills cache reads at a tenth of the input rate', () => {
@@ -524,19 +530,22 @@ describe('supported models', () => {
   });
 
   /**
-   * A model billed differently says so on its own row. Opus 5.5 reads its
+   * A model billed differently says so on its own row. Opus 5.6 reads its
    * cache at a twentieth of the input rate; at the usual tenth, every long
    * conversation on it would be reported at nearly twice the cache cost.
    */
   it('bills a model’s own cache rates where it has them', () => {
-    expect(estimateCostUsd('claude-opus-5-5', { cache_read_input_tokens: 1_000_000 })).toBeCloseTo(0.2, 5);
+    expect(estimateCostUsd('claude-opus-5-6', { cache_read_input_tokens: 1_000_000 })).toBeCloseTo(0.2, 5);
     // Writes are the usual 1.25x of $4.
-    expect(estimateCostUsd('claude-opus-5-5', { cache_creation_input_tokens: 1_000_000 })).toBeCloseTo(5, 5);
-    // Sonnet 5.5, GPT-6.1 Sol and GPT-6.2 Sol read at a twentieth of $2 — half
+    expect(estimateCostUsd('claude-opus-5-6', { cache_creation_input_tokens: 1_000_000 })).toBeCloseTo(5, 5);
+    // Sonnet 5.6, GPT-6.1 Sol and GPT-6.2 Sol read at a twentieth of $2 — half
     // what their predecessors charged for the same read — and write at the
     // usual 1.25x.
+    expect(estimateCostUsd('claude-sonnet-5-6', { cache_read_input_tokens: 1_000_000 })).toBeCloseTo(0.1, 5);
+    expect(estimateCostUsd('claude-sonnet-5-6', { cache_creation_input_tokens: 1_000_000 })).toBeCloseTo(2.5, 5);
+    // And the pair they replaced still reads at the same rates.
+    expect(estimateCostUsd('claude-opus-5-5', { cache_read_input_tokens: 1_000_000 })).toBeCloseTo(0.2, 5);
     expect(estimateCostUsd('claude-sonnet-5-5', { cache_read_input_tokens: 1_000_000 })).toBeCloseTo(0.1, 5);
-    expect(estimateCostUsd('claude-sonnet-5-5', { cache_creation_input_tokens: 1_000_000 })).toBeCloseTo(2.5, 5);
     expect(estimateCostUsd('gpt-6.1-sol', { cache_read_input_tokens: 100_000 })).toBeCloseTo(0.01, 5);
     expect(estimateCostUsd('gpt-6.1-sol', { cache_creation_input_tokens: 100_000 })).toBeCloseTo(0.25, 5);
     expect(estimateCostUsd('gpt-6.2-sol', { cache_read_input_tokens: 100_000 })).toBeCloseTo(0.01, 5);
@@ -576,8 +585,8 @@ describe('supported models', () => {
     expect(budgetScale('claude-fable-5-2')).toBeCloseTo(1.6, 5);
     expect(budgetScale('claude-haiku-5-5')).toBe(1);
     expect(budgetScale('claude-opus-5')).toBe(1);
-    expect(budgetScale('claude-opus-5-5')).toBe(1);
-    expect(budgetScale('claude-sonnet-5-5')).toBe(1);
+    expect(budgetScale('claude-opus-5-6')).toBe(1);
+    expect(budgetScale('claude-sonnet-5-6')).toBe(1);
     expect(budgetScale('gpt-6.1-terra')).toBe(1);
     expect(budgetScale('gpt-6-sol')).toBe(1);
     expect(budgetScale('gpt-6-luna')).toBe(1);
@@ -1080,7 +1089,7 @@ describe('the mapping agent loop', () => {
     expect(echoed[1]!.id).toBe('toolu_answering');
 
     expect(steps).toContainEqual(
-      expect.objectContaining({ type: 'note', summary: 'Opus 5.5 declined this turn; Opus 4.8 answered it.' }),
+      expect.objectContaining({ type: 'note', summary: 'Opus 5.6 declined this turn; Opus 4.8 answered it.' }),
     );
     expect(stats[0]!.costUsd).toBeCloseTo(
       estimateCostUsd(DEFAULT_MODEL, { input_tokens: 100, output_tokens: 10 }) +

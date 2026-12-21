@@ -45,6 +45,7 @@ const {
   effectiveModel,
   estimateCostUsd,
   modelLabel,
+  requestedAgentModel,
 } = await import('../src/ai/models.js');
 const { openTestDb, resetDb } = await import('./helpers/db.js');
 const { settings: settingsTable } = await import('../src/db/schema.js');
@@ -119,11 +120,11 @@ describe.skipIf(!handle)('which model a run is given', () => {
   });
 
   it('leaves a model that is still offered alone', async () => {
-    await settings.setAiSettings({ model: 'claude-opus-5-5', apiKey: 'sk-ant-api-key-0000' });
+    await settings.setAiSettings({ model: 'claude-opus-5-6', apiKey: 'sk-ant-api-key-0000' });
     const mapper = new AiDeviceMapper(db, settings, log);
     await mapper.requestMapping(lamp, mapExposes(lamp), { force: true });
 
-    expect(new Set(modelsGiven(createMappingAgent))).toEqual(new Set(['claude-opus-5-5']));
+    expect(new Set(modelsGiven(createMappingAgent))).toEqual(new Set(['claude-opus-5-6']));
   });
 
   it('leaves the more thorough of Anthropic’s two alone as well', async () => {
@@ -172,7 +173,7 @@ describe.skipIf(!handle)('which model a run is given', () => {
 
   /**
    * **What updating a hub does to a home that chose a model this build
-   * retired**: it runs the model that replaced it — Opus 5 → Opus 5.5, GPT-6.1
+   * retired**: it runs the model that replaced it — Opus 5 → Opus 5.6, GPT-6.1
    * Sol → GPT-6.2 Sol, GPT-6.2 Astra → GPT-6.3 Astra — and nobody has to do
    * anything. GPT-5.6 Terra lands on GPT-6.2 Sol here as well, for a different
    * reason: its successor is GPT-6.1 Terra, which recognition does not offer,
@@ -183,7 +184,7 @@ describe.skipIf(!handle)('which model a run is given', () => {
     await settings.setAiSettings({ model: 'claude-opus-5', apiKey: 'sk-ant-api-key-0000' });
     const anthropic = new AiDeviceMapper(db, settings, log);
     await anthropic.requestMapping(lamp, mapExposes(lamp), { force: true });
-    expect(new Set(modelsGiven(createMappingAgent))).toEqual(new Set(['claude-opus-5-5']));
+    expect(new Set(modelsGiven(createMappingAgent))).toEqual(new Set(['claude-opus-5-6']));
 
     await resetDb(db);
     settings = new SettingsService(db, Buffer.alloc(32).toString('base64'));
@@ -239,7 +240,7 @@ describe.skipIf(!handle)('which model a run is given', () => {
     const ai = await settings.getAiSettings();
     expect(effectiveModel('openai', ai.openai.model)).toBe('gpt-6.2-sol');
     expect(ai.assistant).toMatchObject({ provider: 'openai', model: 'gpt-6.1-terra' });
-    expect(ai.automations).toMatchObject({ provider: 'anthropic', model: 'claude-opus-5-5' });
+    expect(ai.automations).toMatchObject({ provider: 'anthropic', model: 'claude-opus-5-6' });
 
     // And straight from the rows: exactly what was written, every one.
     const stored = new Map(
@@ -263,10 +264,10 @@ describe('which model an agent is given once its own is retired', () => {
   const both = { anthropic: true, openai: true };
 
   it('moves each retired model to its successor', () => {
-    expect(effectiveAgentModel('claude-opus-5', both)).toEqual({ provider: 'anthropic', modelId: 'claude-opus-5-5' });
+    expect(effectiveAgentModel('claude-opus-5', both)).toEqual({ provider: 'anthropic', modelId: 'claude-opus-5-6' });
     expect(effectiveAgentModel('claude-sonnet-5', both)).toEqual({
       provider: 'anthropic',
-      modelId: 'claude-sonnet-5-5',
+      modelId: 'claude-sonnet-5-6',
     });
     expect(effectiveAgentModel('gpt-6.1-sol', both)).toEqual({ provider: 'openai', modelId: 'gpt-6.2-sol' });
     expect(effectiveAgentModel('gpt-6.2-astra', both)).toEqual({ provider: 'openai', modelId: 'gpt-6.3-astra' });
@@ -279,17 +280,34 @@ describe('which model an agent is given once its own is retired', () => {
     // And a tier keeps its tier: GPT-5.6 Terra went to Sol only while GPT-6
     // had no Terra, and is GPT-6.1 Terra's now there is one.
     expect(effectiveAgentModel('gpt-5.6-terra', both)).toEqual({ provider: 'openai', modelId: 'gpt-6.1-terra' });
-    // Down a chain: every Opus before 5 walks to 5.5 rather than stopping.
+    expect(effectiveAgentModel('claude-opus-5-5', both)).toEqual({ provider: 'anthropic', modelId: 'claude-opus-5-6' });
+    expect(effectiveAgentModel('claude-sonnet-5-5', both)).toEqual({
+      provider: 'anthropic',
+      modelId: 'claude-sonnet-5-6',
+    });
+    // Down a chain: every Opus before 5 walks to 5.6 rather than stopping.
     expect(effectiveAgentModel('claude-opus-4-6', both)).toEqual({
       provider: 'anthropic',
-      modelId: 'claude-opus-5-5',
+      modelId: 'claude-opus-5-6',
     });
     // The cheaper tier keeps its tier, down its own chain: Sonnet 4.6 became
-    // Sonnet 5 and then Sonnet 5.5, never Opus.
+    // Sonnet 5, Sonnet 5.5 and then Sonnet 5.6, never Opus.
     expect(effectiveAgentModel('claude-sonnet-4-6', both)).toEqual({
       provider: 'anthropic',
-      modelId: 'claude-sonnet-5-5',
+      modelId: 'claude-sonnet-5-6',
     });
+  });
+
+  /** A chat's own pick follows the same chain, and only with its vendor's key. */
+  it('moves a chat’s own pick to its successor too, and never to another vendor', () => {
+    expect(requestedAgentModel('claude-sonnet-5-5', both)).toEqual({
+      provider: 'anthropic',
+      modelId: 'claude-sonnet-5-6',
+    });
+    expect(requestedAgentModel('gpt-6.1-sol', both)).toEqual({ provider: 'openai', modelId: 'gpt-6.2-sol' });
+    expect(requestedAgentModel('claude-sonnet-5-5', { anthropic: false, openai: true })).toBeNull();
+    expect(requestedAgentModel('claude-nonsense-9', both)).toBeNull();
+    expect(requestedAgentModel(undefined, both)).toBeNull();
   });
 
   it('leaves every model still offered exactly where it is', () => {
@@ -325,11 +343,13 @@ describe('the model table', () => {
       'claude-fable-5-2',
       'claude-fable-5-1',
       'claude-haiku-5-5',
+      'claude-opus-5-6',
       'claude-opus-5-5',
       'claude-opus-5',
       'claude-opus-4-8',
       'claude-opus-4-7',
       'claude-opus-4-6',
+      'claude-sonnet-5-6',
       'claude-sonnet-5-5',
       'claude-sonnet-5',
       'claude-sonnet-4-6',
@@ -368,6 +388,10 @@ describe('the model table', () => {
         const agent = effectiveAgentModel(id, { anthropic: true, openai: true });
         expect(agent?.provider).toBe(provider);
         expect(offered.has(agent?.modelId ?? '')).toBe(true);
+        // A chat's own pick lands where the home's setting would. It has no
+        // default to fall back on, so this is also what fails when a model is
+        // retired without naming the one that replaced it.
+        expect(requestedAgentModel(id, { anthropic: true, openai: true })).toEqual(agent);
         expect(offered.has(effectiveModel(provider, id))).toBe(true);
       }
     }
@@ -387,7 +411,7 @@ describe('the model table', () => {
  * The agents' line-ups read across the vendors, which is what a failed round is
  * offered on the other one (`chat/failure.ts`). A model an agent is offered
  * with no tier would be answered again on the other vendor's default whatever
- * it was — Opus 5.5 offered to a chat on GPT-6.1 Terra, at four times its
+ * it was — Opus 5.6 offered to a chat on GPT-6.1 Terra, at four times its
  * price, is the bug this exists for.
  */
 describe('the agents’ tiers, read across the vendors', () => {
@@ -417,8 +441,8 @@ describe('the agents’ tiers, read across the vendors', () => {
   it('answers each of today’s models with the other vendor’s on its tier, both ways round', () => {
     const pairs = [
       ['claude-fable-5-2', 'gpt-6.3-astra'],
-      ['claude-opus-5-5', 'gpt-6.2-sol'],
-      ['claude-sonnet-5-5', 'gpt-6.1-terra'],
+      ['claude-opus-5-6', 'gpt-6.2-sol'],
+      ['claude-sonnet-5-6', 'gpt-6.1-terra'],
       ['claude-haiku-5-5', 'gpt-6-luna'],
     ] as const;
     for (const [claude, gpt] of pairs) {
@@ -497,7 +521,7 @@ describe('the agents’ tiers, read across the vendors', () => {
  */
 describe('naming a model that has already run', () => {
   it('uses the model’s own name while it is offered', () => {
-    expect(modelLabel('anthropic', 'claude-opus-5-5')).toBe('Opus 5.5');
+    expect(modelLabel('anthropic', 'claude-opus-5-6')).toBe('Opus 5.6');
     expect(modelLabel('openai', 'gpt-6.2-sol')).toBe('GPT-6.2 Sol');
     expect(modelLabel('openai', 'gpt-6.3-astra')).toBe('GPT-6.3 Astra');
   });
@@ -519,25 +543,25 @@ describe('naming a model that has already run', () => {
    * offered one and nothing came back to this file — so the test went on
    * passing about a fact that had changed, which is how the bug reached a
    * screen. A genuinely retired id is used for that case now, and the premise
-   * is asserted rather than assumed: Sonnet 5.5 replacing Sonnet 5 set the
-   * same trap again.
+   * is asserted rather than assumed: each new Sonnet sets the same trap
+   * again.
    */
   it('names a model the assistant offers, though the mapper does not', () => {
     const ids = (choices: readonly { id: string }[]) => choices.map((choice) => choice.id);
-    expect(ids(AGENT_MODELS.anthropic.choices)).toContain('claude-sonnet-5-5');
-    expect(ids(PROVIDER_MODELS.anthropic.choices)).not.toContain('claude-sonnet-5-5');
+    expect(ids(AGENT_MODELS.anthropic.choices)).toContain('claude-sonnet-5-6');
+    expect(ids(PROVIDER_MODELS.anthropic.choices)).not.toContain('claude-sonnet-5-6');
     expect(ids(AGENT_MODELS.anthropic.choices)).toContain('claude-haiku-5-5');
     expect(ids(PROVIDER_MODELS.anthropic.choices)).not.toContain('claude-haiku-5-5');
     expect(ids(AGENT_MODELS.openai.choices)).toContain('gpt-6-luna');
     expect(ids(PROVIDER_MODELS.openai.choices)).not.toContain('gpt-6-luna');
 
-    expect(modelLabel('anthropic', 'claude-sonnet-5-5')).toBe('Sonnet 5.5');
+    expect(modelLabel('anthropic', 'claude-sonnet-5-6')).toBe('Sonnet 5.6');
     expect(modelLabel('anthropic', 'claude-haiku-5-5')).toBe('Haiku 5.5');
     expect(modelLabel('openai', 'gpt-6-luna')).toBe('GPT-6 Luna');
     // Still not the mapper's to run: the two lists answer two questions, and
     // this is the one that has to keep saying no.
-    expect(effectiveModel('anthropic', 'claude-sonnet-5-5')).toBe('claude-opus-5-5');
-    expect(effectiveModel('anthropic', 'claude-haiku-5-5')).toBe('claude-opus-5-5');
+    expect(effectiveModel('anthropic', 'claude-sonnet-5-6')).toBe('claude-opus-5-6');
+    expect(effectiveModel('anthropic', 'claude-haiku-5-5')).toBe('claude-opus-5-6');
   });
 
   /**
@@ -550,8 +574,10 @@ describe('naming a model that has already run', () => {
    * shown would have dropped from "Opus 5" to `claude-opus-5` at once.
    */
   it('names a retired model by its own name, never by its successor’s', () => {
-    expect(effectiveModel('anthropic', 'claude-opus-5')).toBe('claude-opus-5-5');
+    expect(effectiveModel('anthropic', 'claude-opus-5')).toBe('claude-opus-5-6');
     expect(modelLabel('anthropic', 'claude-opus-5')).toBe('Opus 5');
+    expect(modelLabel('anthropic', 'claude-opus-5-5')).toBe('Opus 5.5');
+    expect(modelLabel('anthropic', 'claude-sonnet-5-5')).toBe('Sonnet 5.5');
     expect(modelLabel('anthropic', 'claude-opus-4-6')).toBe('Opus 4.6');
     expect(modelLabel('openai', 'gpt-5.6-terra')).toBe('GPT-5.6 Terra');
     expect(effectiveModel('openai', 'gpt-6-sol')).toBe('gpt-6.2-sol');
@@ -565,7 +591,7 @@ describe('naming a model that has already run', () => {
     // The same for a chat on the cheaper tier: it ran on Sonnet 5, whatever
     // runs in its place now.
     expect(effectiveAgentModel('claude-sonnet-5', { anthropic: true, openai: true })?.modelId).toBe(
-      'claude-sonnet-5-5',
+      'claude-sonnet-5-6',
     );
     expect(modelLabel('anthropic', 'claude-sonnet-5')).toBe('Sonnet 5');
   });

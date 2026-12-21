@@ -12,7 +12,7 @@ scenes, says what it can and cannot do — and hands the jobs that belong to
 another agent over to it.
 
 It runs on **either vendor**, on a model the home chooses: **Fable 5.2**, **Opus
-5.5**, **Sonnet 5.5** or **Haiku 5.5** on Anthropic, **GPT-6.3 Astra**, **GPT-6.2
+5.6**, **Sonnet 5.6** or **Haiku 5.5** on Anthropic, **GPT-6.3 Astra**, **GPT-6.2
 Sol**, **GPT-6.1 Terra** or **GPT-6 Luna** on OpenAI — the same four rungs on
 both. That list is its own rather than the mapper's, and the difference is the
 trade: a mapping descriptor is cached against a device *model* and shapes every
@@ -21,7 +21,8 @@ for ever and the mapper never offers one. A conversation is many small rounds,
 read the moment they arrive and answered with another message when the reply is
 poor — so what a round costs is a real choice somebody can make, and both halves
 of it are visible. **A home that chose a model this build has retired is moved
-to the one that replaced it** — Opus 5 → Opus 5.5, Sonnet 5 → Sonnet 5.5,
+to the one that replaced it** — Opus 5 → Opus 5.5 → Opus 5.6,
+Sonnet 5 → Sonnet 5.5 → Sonnet 5.6,
 GPT-5.6 Sol → GPT-6 Sol → GPT-6.1 Sol → GPT-6.2 Sol, GPT-6 Astra → GPT-6.2 Astra →
 GPT-6.3 Astra, GPT-5.6 Terra → GPT-6.1 Terra, each on
 its own tier — on the vendor it chose, resolved whenever the settings are read
@@ -45,7 +46,7 @@ OpenAI key never pulls the Anthropic client into its graph. That is
 **The provider follows the model id**, and there is no second stored column —
 ids do not collide across vendors, so one setting says both things and they can
 never disagree. What is new beside it is that resolution is **key-aware**: a
-home that has only ever had an OpenAI key still has `claude-opus-5-5` stored (it
+home that has only ever had an OpenAI key still has `claude-opus-5-6` stored (it
 is the default and nobody chose it), so a stored choice counts only while its
 provider has a usable key, and otherwise falls back to the one that does. A
 stored Claude *subscription token* is not a usable key — the loops authenticate
@@ -62,7 +63,7 @@ lists fixed that and left the same gap one retirement later: the day a model
 leaves every list, every chat that ran on it drops to its raw id. So the name
 lives on the model's row in `MODELS`, beside its price, which every model the
 hub has ever run keeps — looked up **per provider**, because it says who ran
-what — and a chat that ran on Opus 5 still says "Opus 5" after Opus 5.5 has
+what — and a chat that ran on Opus 5 still says "Opus 5" after Opus 5.6 has
 replaced it.
 
 ## Two agents, one runtime
@@ -193,7 +194,7 @@ no other model takes it. **The old conversation's spend is banked first and the 
 cursor reset after**, or the delta `record` writes would lose what the old one
 ran up since its last row and under-record the new one until it caught up. A
 revived conversation reopens on the model the newest message that named one
-asked for, while it is offered and its key usable; a message naming none leaves
+asked for, or on the one that replaced it, while its key is usable; a message naming none leaves
 a conversation on what it is running, live or revived, so the two cannot
 disagree. A model this home cannot run is refused at the route
 (`409 model_unavailable`) before the message is taken.
@@ -244,9 +245,9 @@ never its bytes. **And the provider history lets it go**: once a round that
 carried a photo is over, the session is *rebased* — spend banked, a fresh
 conversation on the same model, primed with the record of everything said —
 before the next queued turn begins. The history cannot be edited instead,
-because Fable 5.2 (as Fable 5.1, Opus 5.5 and Sonnet 5.5 before it) binds each
-thinking block to everything ahead of it — on every key, where the earlier models
-checked only keys opened from 31 August 2026 — and a conversation may only be
+because Fable 5.2, Opus 5.6 and Sonnet 5.6 bind each thinking block to
+everything ahead of it and check it on every key — the models before them
+checked only keys opened from 31 August 2026 — so a conversation may only be
 appended to; a photo left in it would sit in memory
 for the session's two hours on a board with thirty megabytes to spare, and be
 re-sent and paid for every round after. **It happens whether or not the
@@ -794,20 +795,18 @@ question bare, and "Which one?" is not answerable in a room. The reply comes
 back through `askAloud` as another spoken turn and `say(…, 'auto')` already
 routes it to `answer`, so nothing else had to change.
 
-**Audio does not reach the sideband, and the claim that it did was read across
-from the wrong transport.** `session.input_audio.append` and
-`session.output_audio.delta` are **WebSocket only**; a WebRTC session carries
-its media on the negotiated track, so there is no JSON audio in existence for a
-sideband to be sent copies of — which makes the old "about a megabit a second,
-and that is the price of attaching" simply untrue of every session this hub
-opens. The two event names are still dropped on sight, because that costs one
-set lookup and the one session shape that *would* flood a sideband is the one a
-later change might reach for. `frameType`'s **bounded prefix** earns its place
-on the transcript deltas instead, which really do arrive several times a second
-and are mostly of no interest here; JSON promises no field order, so a frame
-whose `type` sits past the prefix falls through to a full parse. Every frame
-this API actually sends puts `type` first, and `test/voice-sideband.test.ts`
-pins both halves.
+**A sideband is sent the audio, and dropping it unparsed is what makes
+attaching affordable.** The server-side controls guide is explicit: a sideband
+"receives copies of input and output audio, including audio in the replay
+window", as base64 PCM16 at 24 kHz whatever the primary transport — about a
+megabit a second across both directions. (`session.input_audio.append` and
+`session.output_audio.delta` are marked "WebSocket only" in the reference
+because the WebSocket is the only *primary* transport that carries them; this
+page once read that as "never on a sideband", and it was wrong.)
+`frameType`'s **bounded prefix** reads the type and drops both before a parse;
+JSON promises no field order, so a frame whose `type` sits past the prefix
+falls through to a full parse. Every frame this API actually sends puts `type`
+first, and `test/voice-sideband.test.ts` pins both halves.
 
 **An answer is capped at 500 tokens, and the cap is set from the worst side.**
 The three append events take at most that much plain string and refuse anything
@@ -817,10 +816,60 @@ four characters to the token, which is English: Cyrillic runs closer to two, so
 a Russian home hit the cap at about half the length an English one did and the
 refusal landed on exactly the homes least likely to be testing this. Nine
 hundred is inside 500 tokens in either script and is still around fifteen
-seconds of speech — far more than a spoken answer should now be. A refusal that
-does happen is named as one: `error.client_event_id` correlates back to the
-append that failed, so the log says the session refused an answer rather than
-"the session reported an error".
+seconds of speech — far more than a spoken answer should now be. **But nine
+hundred was set from Cyrillic, and that was not the worst side.** Chinese,
+Japanese, Korean and Thai run at about a token a character or more, so nine
+hundred of them is nearly twice the cap, and an emoji is two or three tokens on
+its own. An append is held to `LIVE_APPEND_CHARS` *and* to a tenth under
+`LIVE_APPEND_TOKENS` as `src/ai/voice/token-estimate.ts` counts them —
+pessimistically, per code point by how far it sits from ASCII — and cut at the
+last whole sentence that fits, else at a word with an ellipsis, never inside a
+character. In Latin and Cyrillic the character bound binds first, as before.
+
+**A refusal that happens anyway is sent again shorter**, because the estimate is
+an estimate of somebody else's tokenizer and the answer has already been worked
+out — the lamp is already off. `error.client_event_id` correlates back to the
+append that failed; the whole answer is kept beside its id, and it is cut again
+at half the budget on the same delegation, down to about a hundred tokens,
+three tries at most. A refusal that names a field other than `content` (an
+unknown `delegation_id`, a session closing) is let go, since no shorter answer
+fixes it, and the log says which happened rather than "the session reported an
+error".
+
+**A dropped sideband attaches again, because the person is still talking.**
+The phone's audio is on its own connection, so when the hub's socket went — a
+blip on the home's uplink, a connection recycled at the far end — the voice
+carried on, the model asked for help, the notice reached nobody, and "one
+moment" was followed by nothing until the page was closed; the line had also
+been settled at whatever usage had arrived. Now an unexpected close reattaches
+on a short backoff (250 ms, then doubling to 4 s, eight tries, about twenty
+seconds — inside the minute the phone waits in silence), and the API is built
+for it: **each attach replays the last three seconds** (`LIVE_REPLAY_MS`) with
+their original `event_id`s, so a delegation the drop swallowed comes back and
+is answered. What the replay sends again is read once — by `event_id`, or for a
+transcript fragment with none by its place on the session clock — so the
+person's last words are not put in front of what they say next a second time,
+and a refusal is not retried twice. An answer that lands while the line is
+down waits for it (up to sixteen frames) rather than being dropped. A drop
+longer than the replay window may have lost a request for good, so the session
+is told quietly (`thinking` on no delegation) that one may not have gone
+through, for the model to ask again if it is still waiting. **And what was
+heard before such a drop stops being a request**: the person may have taken it
+back in the hole ("turn the heater on", then, unheard, "actually, leave it
+off"), and a request that began in the hole reaches the hub as its last three
+seconds only ("the heater on"). So the pre-drop transcript is let go and the
+next delegation is answered with *ask them to say it again* rather than carried
+out — unless the hub has itself seen a pause on both sides of the new request,
+which is what says where a whole one began. Three things end it
+for good, and only then is the line settled: `close()` (the session said
+`session.closed`, the conversation moved on, the hour's ceiling), a refused
+attach that will not change (a 4xx other than 408 and 429 — the session is
+gone, the key is no good), and running out of tries. A connection counts as a
+success only once it has held for ten seconds, so a session that accepts an
+attach and drops it at once cannot keep it looping. `test/voice-sideband.test.ts`
+drives all of it against a real socket on the machine running the suite
+(`VoiceSidebandOptions.url`), since a reattach is the one rule here a
+frame-by-frame harness cannot reach.
 
 The registry of attached sidebands is **module-level rather than a service
 threaded through `ApiDeps`**, and that is a trade rather than laziness: one hub
@@ -917,8 +966,12 @@ anything here could keep by itself — a transcript row holds up to 4,000
 characters, so a dozen long answers cleared twelve messages easily and had the
 session creation refused outright, which repeats on every attempt because the
 history that caused it has not changed. `LIVE_HISTORY_CHARS` is the second
-bound, in characters and set from the worse script for `LIVE_APPEND_CHARS`'s
-own reason, spent newest-first.
+bound, in characters and set from Cyrillic for `LIVE_APPEND_CHARS`'s own
+reason, and `LIVE_HISTORY_TOKENS` the third, in tokens estimated from the worst
+side (`src/ai/voice/token-estimate.ts`) — because Chinese, Japanese, Korean and
+Thai run at about a token a character, so six thousand of their characters was
+past the cap on its own. Both are spent newest-first, and in Latin or Cyrillic
+text the token bound never binds first.
 
 `beginVoice()` is still only an id and a mark: what it opens
 is a conversation nothing has said anything in yet, which is why `askAloud`
@@ -1029,7 +1082,7 @@ device recognition and reading a room picture). It was deliberately off for a
 while, on two arguments that turned out weaker than the cost of a refusal: that
 a domestic workload would almost never trip a classifier — but a home is full
 of locks, alarms, cameras and its own network, which is exactly what `cyber`
-fires on, and Opus 5.5 adds a `bio` classifier — and that the parameter is a
+fires on, and Opus 5.5 added a `bio` classifier — and that the parameter is a
 beta with a history of renames under firmware that updates on its own
 schedule. The second is answered rather than accepted: **a request the API
 refuses because of the field is sent again without it, once, and when that one
@@ -1065,8 +1118,8 @@ another model still finds them.
 the other vendor's** (`chat/failure.ts`): *GPT-6.2 Sol couldn't answer: this
 home's OpenAI account is out of credit.*, with `data.failure` naming the model
 and the kind, and `data.switchTo` the other vendor's model on the same tier
-where this home has that key — a chat on GPT-6.1 Terra is offered Sonnet 5.5,
-not Opus 5.5 at four times the price (`agentCounterpart`). It used to be the
+where this home has that key — a chat on GPT-6.1 Terra is offered Sonnet 5.6,
+not Opus 5.6 at four times the price (`agentCounterpart`). It used to be the
 provider's status and JSON relayed, in a home with a perfectly good key from
 the other vendor beside it. An app can
 offer the switch as a doorway on the note, and pressing it is

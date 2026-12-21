@@ -51,7 +51,7 @@ const unstopped = new AbortController().signal;
 
 const options: ChatTransportOptions = {
   secret: 'test',
-  modelId: 'claude-opus-5-5',
+  modelId: 'claude-opus-5-6',
   systemPrompt: 'system',
   tools: [],
   label: 'the assistant',
@@ -259,7 +259,7 @@ describe('a round another Claude answered', () => {
       { type: 'tool_use', id: 'toolu_declined', name: 'control_device', input: { deviceId: 'door' } },
       {
         type: 'fallback',
-        from: { model: 'claude-opus-5-5' },
+        from: { model: 'claude-opus-5-6' },
         to: { model: 'claude-opus-4-8' },
         trigger: { type: 'refusal', category: 'cyber' },
       },
@@ -276,7 +276,7 @@ describe('a round another Claude answered', () => {
         input_tokens: 600,
         output_tokens: 50,
         iterations: [
-          iteration('message', 'claude-opus-5-5', 500, 20),
+          iteration('message', 'claude-opus-5-6', 500, 20),
           iteration('fallback_message', 'claude-opus-4-8', 600, 50),
         ],
       },
@@ -289,11 +289,11 @@ describe('a round another Claude answered', () => {
       calls: [{ id: 'toolu_answering', name: 'control_device', input: { deviceId: 'door', locked: true } }],
       stop: 'tools',
     });
-    expect(handOver).toHaveBeenCalledExactlyOnceWith('Opus 5.5', 'Opus 4.8', false);
+    expect(handOver).toHaveBeenCalledExactlyOnceWith('Opus 5.6', 'Opus 4.8', false);
     // Each attempt at its own model's rates — the declined one billed for
     // what it wrote, the answering one at Opus 4.8's price.
     expect(transport.costUsd()).toBeCloseTo(
-      estimateCostUsd('claude-opus-5-5', { input_tokens: 500, output_tokens: 20 }) +
+      estimateCostUsd('claude-opus-5-6', { input_tokens: 500, output_tokens: 20 }) +
         estimateCostUsd('claude-opus-4-8', { input_tokens: 600, output_tokens: 50 }),
       12,
     );
@@ -326,7 +326,7 @@ describe('a round another Claude answered', () => {
     const handOver = vi.fn();
     const round = await transport.round({ onHandOver: handOver }, unstopped);
     expect(round).toEqual({ said: 'Locked too.', calls: [], stop: 'end' });
-    expect(handOver).toHaveBeenCalledExactlyOnceWith('Opus 5.5', 'Opus 4.8', true);
+    expect(handOver).toHaveBeenCalledExactlyOnceWith('Opus 5.6', 'Opus 4.8', true);
     expect(transport.costUsd()).toBeCloseTo(
       estimateCostUsd('claude-opus-4-8', { input_tokens: 700, output_tokens: 10 }),
       12,
@@ -345,7 +345,7 @@ describe('a round another Claude answered', () => {
         input_tokens: 400,
         output_tokens: 0,
         iterations: [
-          iteration('message', 'claude-opus-5-5', 400, 0),
+          iteration('message', 'claude-opus-5-6', 400, 0),
           iteration('fallback_message', 'claude-opus-4-8', 400, 0),
         ],
       },
@@ -362,6 +362,6 @@ describe('a round another Claude answered', () => {
     transport.pushUser('hello');
     replies.push(answer('Hello.'));
     await transport.round(undefined, unstopped);
-    expect(transport.costUsd()).toBe(estimateCostUsd('claude-opus-5-5', usage));
+    expect(transport.costUsd()).toBe(estimateCostUsd('claude-opus-5-6', usage));
   });
 });

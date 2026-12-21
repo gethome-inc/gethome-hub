@@ -1247,7 +1247,7 @@ describe.skipIf(!handle)('hub API', () => {
     // offering an id this hub would refuse.
     expect(body).toMatchObject({
       providers: {
-        anthropic: { hasKey: true, model: 'claude-opus-5-5' },
+        anthropic: { hasKey: true, model: 'claude-opus-5-6' },
         openai: { hasKey: false },
       },
       // One key, so there is nothing to choose between. And recognition's own
@@ -1334,7 +1334,7 @@ describe.skipIf(!handle)('hub API', () => {
     expect(saved.json()).toMatchObject({
       hasKey: true,
       providers: {
-        anthropic: { hasKey: true, model: 'claude-opus-5-5' },
+        anthropic: { hasKey: true, model: 'claude-opus-5-6' },
         openai: { hasKey: true, model: 'gpt-6.2-sol' },
       },
       // Both keys, so which one recognises devices is now somebody's choice.
@@ -1456,7 +1456,7 @@ describe.skipIf(!handle)('hub API', () => {
     expect(body).toMatchObject({
       // GPT-5.6 Terra's successor is the Terra after it: a tier keeps its tier.
       assistant: { model: 'gpt-6.1-terra', provider: 'openai', choosable: true },
-      automations: { model: 'claude-opus-5-5', provider: 'anthropic', choosable: true },
+      automations: { model: 'claude-opus-5-6', provider: 'anthropic', choosable: true },
     });
     const assistant = body.assistant as {
       models: { id: string }[];
@@ -1472,8 +1472,8 @@ describe.skipIf(!handle)('hub API', () => {
     ]);
     expect(assistant.choices.anthropic?.map((model) => model.id)).toEqual([
       'claude-fable-5-2',
-      'claude-opus-5-5',
-      'claude-sonnet-5-5',
+      'claude-opus-5-6',
+      'claude-sonnet-5-6',
       'claude-haiku-5-5',
     ]);
     expect(assistant.choices.openai?.map((model) => model.label)).toEqual([
@@ -1737,8 +1737,8 @@ describe.skipIf(!handle)('hub API', () => {
     // taken and succeeded, so listing it as something recognition "runs on"
     // would send somebody to a model that never runs.
     const detail = (put.json() as { detail: string }).detail;
-    expect(detail).toContain('device recognition runs on: claude-fable-5-2, claude-opus-5-5');
-    expect(detail).not.toMatch(/claude-opus-5(?!-5)|claude-opus-4|claude-sonnet/);
+    expect(detail).toContain('device recognition runs on: claude-fable-5-2, claude-opus-5-6');
+    expect(detail).not.toMatch(/claude-opus-5(?!-6)|claude-opus-4|claude-sonnet/);
   });
 
   it('rejects the removed openai provider', async () => {

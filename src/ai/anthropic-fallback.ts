@@ -151,13 +151,20 @@ function lastBoundary(content: readonly Block[]): number {
  * `tool_use_id` — and, for a call made from inside another (a search code
  * execution ran), the call that made it goes back too. In order, so a caller
  * is decided before the calls it makes.
+ *
+ * **A call these blocks answer without holding it belongs to an earlier
+ * reply**, and is kept: a model that calls a hosted tool beside one of ours is
+ * stopped for ours first, so the hosted tool's result opens the next reply
+ * (Opus 5.6 does that more often than Opus 5.5). The call is already on the
+ * history, and dropping its result there is a conversation the API refuses.
  */
 function keptServerCalls(blocks: readonly Block[]): Set<string> {
+  const made = new Set(blocks.flatMap((block) => (block.type === 'server_tool_use' ? [block.id] : [])));
   const answered = new Set<string>();
   for (const block of blocks) {
     if ('tool_use_id' in block && typeof block.tool_use_id === 'string') answered.add(block.tool_use_id);
   }
-  const kept = new Set<string>();
+  const kept = new Set([...answered].filter((id) => !made.has(id)));
   for (const block of blocks) {
     if (block.type !== 'server_tool_use' || !answered.has(block.id)) continue;
     const caller = block.caller;

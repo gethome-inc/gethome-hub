@@ -1,7 +1,17 @@
+import { once } from 'node:events';
+import type { AddressInfo } from 'node:net';
 import { describe, expect, it, vi } from 'vitest';
+import { WebSocketServer, type WebSocket as ServerSocket } from 'ws';
 import type { Logger } from '../src/logging.js';
-import { LIVE_APPEND_CHARS, liveSidebandUrl } from '../src/ai/voice/live-wire.js';
-import { VoiceDelegation, frameType } from '../src/ai/voice/delegation.js';
+import {
+  LIVE_APPEND_CHARS,
+  LIVE_APPEND_TOKENS,
+  LIVE_REPLAY_MS,
+  liveSidebandUrl,
+} from '../src/ai/voice/live-wire.js';
+import { VoiceDelegation, frameType, type VoiceDelegationHost } from '../src/ai/voice/delegation.js';
+import { VoiceSideband } from '../src/ai/voice/sideband.js';
+import { estimateTokens } from '../src/ai/voice/token-estimate.js';
 
 /**
  * The hub's half of a spoken request, driven frame by frame.
@@ -32,6 +42,7 @@ interface Harness {
   read(frame: Record<string, unknown>): void;
   raw(frame: string): void;
   settle(): Promise<void>;
+  reattached(gapMs: number): void;
   sent: Record<string, unknown>[];
   closes: number;
   asked: { sessionId: string; memberId: string; question: string }[];
@@ -72,6 +83,7 @@ function harness(
     read: (frame) => delegation.read(JSON.stringify(frame)),
     raw: (frame) => delegation.read(frame),
     settle: () => delegation.settle(),
+    reattached: (gapMs) => delegation.reattached(gapMs),
     sent,
     asked,
     spend,
@@ -271,6 +283,24 @@ describe('a spoken request', () => {
     expect(String(h.sent[0]?.['content'])).toHaveLength(LIVE_APPEND_CHARS);
   });
 
+  /**
+   * **The character bound was set from Cyrillic, and Chinese is denser.** A
+   * home speaking Chinese, Japanese, Korean or Thai reached the 500-token cap
+   * at about half of `LIVE_APPEND_CHARS`, the append was refused, and the
+   * person heard nothing — so an answer is held to an estimate in tokens as
+   * well, and cut at the last sentence that fits.
+   */
+  it('holds a dense script inside the token cap, at a sentence', async () => {
+    const h = harness(async () => '客厅的灯已经关了，卧室的灯还开着。'.repeat(80));
+    h.read(heard('家里的灯怎么样', 1_000, 2_000));
+    h.read(delegated('item_1', 2_100));
+    await vi.waitFor(() => expect(h.sent).toHaveLength(1));
+    const content = String(h.sent[0]?.['content']);
+    expect(estimateTokens(content)).toBeLessThan(LIVE_APPEND_TOKENS);
+    expect(content.length).toBeLessThan(LIVE_APPEND_CHARS);
+    expect(content.endsWith('。')).toBe(true);
+  });
+
   it('carries on when the home throws', async () => {
     const h = harness(async () => {
       throw new Error('the assistant is not configured');
@@ -279,6 +309,202 @@ describe('a spoken request', () => {
     h.read(delegated('item_1', 1_600));
     await vi.waitFor(() => expect(h.sent).toHaveLength(1));
     expect(h.sent[0]).toMatchObject({ type: 'session.thinking.append' });
+  });
+});
+
+/** A refusal of one of our appends, as the API correlates it back. */
+function refusal(of: Record<string, unknown> | undefined, eventId: string, param?: string) {
+  return {
+    type: 'error',
+    event_id: eventId,
+    error: {
+      type: 'invalid_request_error',
+      code: 'invalid_value',
+      message: 'content is too long',
+      ...(param !== undefined ? { param } : {}),
+      client_event_id: of?.['event_id'],
+    },
+  };
+}
+
+describe('a refused answer', () => {
+  /**
+   * **The clip is an estimate of somebody else's tokenizer**, so a refusal
+   * for length is possible however careful it is — and the answer has already
+   * been worked out, the lamp already switched. Hearing a shorter version of
+   * it is worth far more than a log line saying nothing was said.
+   */
+  it('is sent again shorter, on the same delegation, until there is nothing shorter worth saying', async () => {
+    const h = harness(async () => 'Свет на кухне выключен, а в коридоре ещё горит. '.repeat(60));
+    h.read(heard('что со светом', 1_000, 2_000));
+    h.read(delegated('item_1', 2_100));
+    await vi.waitFor(() => expect(h.sent).toHaveLength(1));
+
+    h.read(refusal(h.sent[0], 'evt_1', 'content'));
+    expect(h.sent).toHaveLength(2);
+    h.read(refusal(h.sent[1], 'evt_2'));
+    expect(h.sent).toHaveLength(3);
+    h.read(refusal(h.sent[2], 'evt_3', 'content'));
+    // 450, 225, 112 — and half of that is below the floor.
+    expect(h.sent).toHaveLength(3);
+
+    const lengths = h.sent.map((frame) => String(frame['content']).length);
+    expect(lengths[1]).toBeLessThan(lengths[0] ?? 0);
+    expect(lengths[2]).toBeLessThan(lengths[1] ?? 0);
+    for (const frame of h.sent) {
+      expect(frame).toMatchObject({ type: 'session.commentary.append', delegation_id: 'item_1' });
+    }
+    // Three appends, three ids: a refusal is matched to exactly one of them.
+    expect(new Set(h.sent.map((frame) => frame['event_id'])).size).toBe(3);
+  });
+
+  it('is let go when the refusal names something a shorter answer cannot fix', async () => {
+    const h = harness(async () => 'Свет на кухне выключен. '.repeat(60));
+    h.read(heard('что со светом', 1_000, 2_000));
+    h.read(delegated('item_1', 2_100));
+    await vi.waitFor(() => expect(h.sent).toHaveLength(1));
+    h.read(refusal(h.sent[0], 'evt_1', 'delegation_id'));
+    expect(h.sent).toHaveLength(1);
+  });
+
+  it('is not sent again when it is already as short as it gets', async () => {
+    const h = harness();
+    h.read(heard('turn the kitchen light off', 1_000, 2_000));
+    h.read(delegated('item_1', 2_100));
+    await vi.waitFor(() => expect(h.sent).toHaveLength(1));
+    h.read(refusal(h.sent[0], 'evt_1'));
+    expect(h.sent).toHaveLength(1);
+  });
+
+  it('is tried again once, however often the refusal is delivered', async () => {
+    const h = harness(async () => 'Свет на кухне выключен. '.repeat(60));
+    h.read(heard('что со светом', 1_000, 2_000));
+    h.read(delegated('item_1', 2_100));
+    await vi.waitFor(() => expect(h.sent).toHaveLength(1));
+    const first = refusal(h.sent[0], 'evt_1');
+    h.read(first);
+    // The same event replayed by a reattach, and the same refusal under a
+    // different id: the append it is about has been dealt with either way.
+    h.read(first);
+    h.read(refusal(h.sent[0], 'evt_1b'));
+    expect(h.sent).toHaveLength(2);
+  });
+});
+
+describe('a reattach', () => {
+  /**
+   * **Every attach replays the last three seconds**, with their original
+   * `event_id`s. That is what makes a reattach worth doing — a delegation the
+   * drop swallowed comes back — and it is what would put the person's last
+   * few words in front of what they say next a second time if nothing told a
+   * replay from news.
+   */
+  it('reads nothing twice that the replay sends again', async () => {
+    const h = harness();
+    const e = (id: string, frame: Record<string, unknown>) => ({ ...frame, event_id: id });
+
+    h.read(e('evt_1', heard('turn the kitchen light off', 1_000, 2_000)));
+    h.read(e('evt_2', delegated('item_1', 2_100)));
+    await vi.waitFor(() => expect(h.sent).toHaveLength(1));
+    h.read(e('evt_3', heard('and the hall ', 3_000, 3_400)));
+
+    // The line drops here, and the reattach replays the last few seconds.
+    h.read(e('evt_2', delegated('item_1', 2_100)));
+    h.read(e('evt_3', heard('and the hall ', 3_000, 3_400)));
+
+    h.read(e('evt_4', heard('one too', 3_400, 3_800)));
+    h.read(e('evt_5', delegated('item_2', 3_900)));
+    await vi.waitFor(() => expect(h.asked).toHaveLength(2));
+    expect(h.asked.map((ask) => ask.question)).toEqual([
+      'turn the kitchen light off',
+      'and the hall one too',
+    ]);
+    await vi.waitFor(() => expect(h.sent).toHaveLength(2));
+    // One answer per delegation: the replayed `item_1` was not answered again.
+    expect(h.sent.map((frame) => frame['delegation_id'])).toEqual(['item_1', 'item_2']);
+  });
+
+  it('tells a fragment with no id from its replay by its place on the clock', async () => {
+    const h = harness();
+    h.read(heard('and the hall ', 3_000, 3_400));
+    h.read(heard('and the hall ', 3_000, 3_400));
+    h.read(heard('one too', 3_400, 3_800));
+    h.read(delegated('item_1', 3_900));
+    await vi.waitFor(() => expect(h.asked).toHaveLength(1));
+    expect(h.asked[0]?.question).toBe('and the hall one too');
+  });
+
+  it('says nothing after a drop the replay covers, and carries on as before', async () => {
+    const h = harness();
+    h.read(heard('turn the kitchen light off', 1_000, 2_000));
+    h.reattached(LIVE_REPLAY_MS - 500);
+    expect(h.sent).toEqual([]);
+    // Nothing can have been missed, so what was heard before is still the request.
+    h.read(delegated('item_1', 2_100));
+    await vi.waitFor(() => expect(h.asked).toHaveLength(1));
+    expect(h.asked[0]?.question).toBe('turn the kitchen light off');
+  });
+
+  /**
+   * **What was heard before a longer drop is not a request any more.** The
+   * person may have taken it back in the hole: "turn the heater on", then —
+   * unheard — "actually, leave it off", then a delegation the replay brings
+   * back. Answering that from the half of the conversation the hub kept would
+   * switch the heater on. It is asked again instead.
+   */
+  it('does not carry out what was heard before a longer drop', async () => {
+    const h = harness();
+    h.read(heard('turn the heater on', 1_000, 2_000));
+    h.reattached(LIVE_REPLAY_MS + 5_000);
+    h.read(delegated('item_1', 9_000));
+    await vi.waitFor(() => expect(h.sent).toHaveLength(2));
+    expect(h.asked).toEqual([]);
+    expect(h.sent[1]).toMatchObject({ type: 'session.thinking.append', delegation_id: 'item_1' });
+    expect(String(h.sent[1]?.['content'])).toContain('say the whole request again');
+
+    // Said again, it is carried out — and only what was said again.
+    h.read(heard('leave the heater off', 12_000, 13_000));
+    h.read(delegated('item_2', 13_100));
+    await vi.waitFor(() => expect(h.asked).toHaveLength(1));
+    expect(h.asked[0]?.question).toBe('leave the heater off');
+  });
+
+  /** The replay brings back the tail of a request that began in the hole. */
+  it('does not carry out the tail of a request that began while the line was down', async () => {
+    const h = harness();
+    h.reattached(LIVE_REPLAY_MS + 5_000);
+    h.read(heard('the heater on', 8_000, 8_500));
+    h.read(delegated('item_1', 8_600));
+    await vi.waitFor(() => expect(h.sent).toHaveLength(2));
+    expect(h.asked).toEqual([]);
+  });
+
+  /**
+   * A pause seen on both sides says where a whole request begins, so a request
+   * spoken after one is carried out without anybody being asked to repeat it.
+   */
+  it('carries out a request that began after a pause the hub saw both sides of', async () => {
+    const h = harness();
+    h.reattached(LIVE_REPLAY_MS + 5_000);
+    h.read(heard('so anyway', 8_000, 8_300));
+    h.read(heard('turn the hall light on', 11_000, 12_000));
+    h.read(delegated('item_1', 12_100));
+    await vi.waitFor(() => expect(h.asked).toHaveLength(1));
+    expect(h.asked[0]?.question).toBe('turn the hall light on');
+  });
+
+  /**
+   * A longer drop may have swallowed a request for good: the model asked for
+   * help, the notice went nowhere, and nothing will ever answer it. Only the
+   * model knows whether it is still waiting, so it is told — quietly, on no
+   * delegation — and asks the person to say it again if so.
+   */
+  it('tells the voice, quietly, that a request may have been lost after a longer one', () => {
+    const h = harness();
+    h.reattached(LIVE_REPLAY_MS + 2_000);
+    expect(h.sent).toHaveLength(1);
+    expect(h.sent[0]).toMatchObject({ type: 'session.thinking.append', delegation_id: null });
+    expect(String(h.sent[0]?.['content'])).toContain('may not have');
   });
 });
 
@@ -472,5 +698,195 @@ describe('attaching', () => {
       'wss://api.openai.com/v1/live/sessions/sess_123/attach',
     );
     expect(liveSidebandUrl('a/b')).toContain('a%2Fb');
+  });
+});
+
+/** A stand-in for the live API's attach endpoint, on this machine. */
+async function attachEndpoint(refuse: (attempt: number) => boolean = () => false) {
+  const sockets: ServerSocket[] = [];
+  const frames: { connection: number; frame: Record<string, unknown> }[] = [];
+  let attempts = 0;
+  const server = new WebSocketServer({
+    host: '127.0.0.1',
+    port: 0,
+    verifyClient: (_info, done) => {
+      attempts += 1;
+      if (refuse(attempts)) done(false, 404);
+      else done(true);
+    },
+  });
+  await once(server, 'listening');
+  server.on('connection', (socket) => {
+    const connection = sockets.length;
+    sockets.push(socket);
+    socket.on('message', (data) => {
+      frames.push({ connection, frame: JSON.parse(String(data)) as Record<string, unknown> });
+    });
+  });
+  const { port } = server.address() as AddressInfo;
+  return {
+    url: `ws://127.0.0.1:${port}/v1/live/sessions/live_1/attach`,
+    server,
+    sockets,
+    get attempts() {
+      return attempts;
+    },
+    on: (connection: number) => frames.filter((entry) => entry.connection === connection).map((entry) => entry.frame),
+    close: async () => {
+      for (const socket of server.clients) socket.terminate();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
+}
+
+/** One sideband against that endpoint, with what it told the host and the log. */
+function line(url: string, askAloud: VoiceDelegationHost['askAloud'], delays: readonly number[] = [10, 10, 10]) {
+  const spend: { sessionId: string; seconds: number }[] = [];
+  const warnings: string[] = [];
+  const sideband = new VoiceSideband({
+    liveSessionId: 'live_1',
+    sessionId: 'chat-1',
+    memberId: 'member-1',
+    secret: 'sk-test',
+    url,
+    reattachDelaysMs: delays,
+    host: {
+      askAloud,
+      recordVoiceSpend: async (input) => {
+        spend.push(input);
+      },
+    },
+    log: {
+      ...log,
+      warn: (first: unknown, second?: unknown) => {
+        warnings.push(typeof first === 'string' ? first : String(second));
+      },
+    } as unknown as Logger,
+  });
+  return { sideband, spend, warnings };
+}
+
+/** Long enough for a loopback socket to have done anything it was going to. */
+const settleFor = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+describe('the sideband itself', () => {
+  /**
+   * **The bug this is here for: a drop was the end of the house answering.**
+   * The phone's audio is on its own connection, so the person went on talking
+   * and the voice went on saying "one moment" — to a hub that had settled the
+   * line and gone. Driven against a real socket on this machine, because a
+   * reattach is the one rule here a frame-by-frame harness cannot reach.
+   */
+  it('attaches again after a drop, and the house still answers', async () => {
+    const endpoint = await attachEndpoint();
+    const { sideband, spend } = line(endpoint.url, async () => 'It is off now.');
+    try {
+      sideband.attach();
+      await vi.waitFor(() => expect(endpoint.sockets).toHaveLength(1));
+      endpoint.sockets[0]?.terminate();
+      await vi.waitFor(() => expect(endpoint.sockets).toHaveLength(2));
+      // A drop is not the end of the session, so nothing was settled.
+      expect(spend).toEqual([]);
+
+      endpoint.sockets[1]?.send(JSON.stringify(heard('turn the kitchen light off', 1_000, 2_000)));
+      endpoint.sockets[1]?.send(JSON.stringify(delegated('item_1', 2_100)));
+      await vi.waitFor(() => expect(endpoint.on(1)).toHaveLength(1));
+      // The answer, and nothing else: a drop the replay covers needs no note.
+      expect(endpoint.on(1)[0]).toMatchObject({
+        type: 'session.commentary.append',
+        delegation_id: 'item_1',
+        content: 'It is off now.',
+      });
+    } finally {
+      sideband.close();
+      await endpoint.close();
+    }
+    expect(spend).toEqual([{ sessionId: 'chat-1', seconds: 0 }]);
+  });
+
+  it('says an answer that landed while the line was down, once it is back', async () => {
+    const endpoint = await attachEndpoint();
+    let release: (answer: string) => void = () => undefined;
+    const { sideband, warnings } = line(
+      endpoint.url,
+      () => new Promise<string>((resolve) => (release = resolve)),
+      [200],
+    );
+    try {
+      sideband.attach();
+      await vi.waitFor(() => expect(endpoint.sockets).toHaveLength(1));
+      endpoint.sockets[0]?.send(JSON.stringify(heard('turn the kitchen light off', 1_000, 2_000)));
+      endpoint.sockets[0]?.send(JSON.stringify(delegated('item_1', 2_100)));
+      await settleFor(50);
+
+      endpoint.sockets[0]?.terminate();
+      await vi.waitFor(() =>
+        expect(warnings).toContain('voice: the sideband dropped, so it is attaching again'),
+      );
+      release('It is off now.');
+
+      await vi.waitFor(() => expect(endpoint.on(1)).toHaveLength(1));
+      expect(endpoint.on(1)[0]).toMatchObject({ delegation_id: 'item_1', content: 'It is off now.' });
+      expect(endpoint.on(0)).toEqual([]);
+    } finally {
+      sideband.close();
+      await endpoint.close();
+    }
+  });
+
+  it('lets a session go that refuses it, and settles it once', async () => {
+    const endpoint = await attachEndpoint((attempt) => attempt > 1);
+    const { sideband, spend, warnings } = line(endpoint.url, async () => 'It is off now.');
+    try {
+      sideband.attach();
+      await vi.waitFor(() => expect(endpoint.sockets).toHaveLength(1));
+      endpoint.sockets[0]?.terminate();
+      await vi.waitFor(() => expect(spend).toHaveLength(1));
+      await settleFor(100);
+      // One refusal is the answer: a session that has ended does not come back.
+      expect(endpoint.attempts).toBe(2);
+      expect(warnings).toContain(
+        'voice: the session refused the sideband, so the house can no longer answer it',
+      );
+    } finally {
+      sideband.close();
+      await endpoint.close();
+    }
+    expect(spend).toHaveLength(1);
+  });
+
+  it('gives up after its attempts, and a connection that drops at once is one of them', async () => {
+    const endpoint = await attachEndpoint();
+    endpoint.server.on('connection', (socket) => socket.terminate());
+    const { sideband, spend } = line(endpoint.url, async () => 'It is off now.', [5, 5, 5]);
+    try {
+      sideband.attach();
+      await vi.waitFor(() => expect(spend).toHaveLength(1));
+      await settleFor(100);
+      // The first attach and three more — never a loop against a session that
+      // accepts an attach and drops it straight away.
+      expect(endpoint.attempts).toBe(4);
+    } finally {
+      sideband.close();
+      await endpoint.close();
+    }
+  });
+
+  it('does not attach again once the session has said it is closed', async () => {
+    const endpoint = await attachEndpoint();
+    const { sideband, spend } = line(endpoint.url, async () => 'It is off now.');
+    try {
+      sideband.attach();
+      await vi.waitFor(() => expect(endpoint.sockets).toHaveLength(1));
+      endpoint.sockets[0]?.send(
+        JSON.stringify({ type: 'session.closed', reason: 'close_requested', usage: { seconds: 42 } }),
+      );
+      await vi.waitFor(() => expect(spend).toEqual([{ sessionId: 'chat-1', seconds: 42 }]));
+      await settleFor(100);
+      expect(endpoint.attempts).toBe(1);
+    } finally {
+      sideband.close();
+      await endpoint.close();
+    }
   });
 });

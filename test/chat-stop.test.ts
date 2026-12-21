@@ -153,7 +153,7 @@ function heldHandOver(words: string, signal: AbortSignal | undefined) {
       { type: 'text', text: 'The front door' },
       {
         type: 'fallback',
-        from: { model: 'claude-opus-5-5' },
+        from: { model: 'claude-opus-5-6' },
         to: { model: 'claude-opus-4-8' },
         trigger: { type: 'refusal', category: 'cyber' },
       },
@@ -348,7 +348,7 @@ describe('a round stopped part-way, on each vendor', () => {
   });
 
   it('prices a round stopped after a hand-over as the two attempts it was', async () => {
-    const transport = createAnthropicTransport(options('claude-opus-5-5'));
+    const transport = createAnthropicTransport(options('claude-opus-5-6'));
     const stop = new AbortController();
     const abort = new TurnAbort(stop.signal, 60_000);
     anthropicStream.mockImplementationOnce((_params, { signal }) => heldHandOver(' is locked', signal));
@@ -364,7 +364,7 @@ describe('a round stopped part-way, on each vendor', () => {
     // and the second read left out.
     const prompt = STARTED_USAGE.input_tokens + STARTED_USAGE.cache_read_input_tokens;
     expect(transport.costUsd()).toBeCloseTo(
-      estimateCostUsd('claude-opus-5-5', {
+      estimateCostUsd('claude-opus-5-6', {
         input_tokens: STARTED_USAGE.input_tokens,
         cache_read_input_tokens: STARTED_USAGE.cache_read_input_tokens,
         cache_creation_input_tokens: STARTED_USAGE.cache_creation_input_tokens,
@@ -378,7 +378,7 @@ describe('a round stopped part-way, on each vendor', () => {
   });
 
   it('keeps what reached the page on Anthropic, and only the words of it', async () => {
-    const transport = createAnthropicTransport(options('claude-opus-5-5'));
+    const transport = createAnthropicTransport(options('claude-opus-5-6'));
     const stop = new AbortController();
     const abort = new TurnAbort(stop.signal, 60_000);
     anthropicStream.mockImplementationOnce((_params, { signal }) =>
@@ -393,7 +393,7 @@ describe('a round stopped part-way, on each vendor', () => {
     // Priced off the prompt the API counted and the words that streamed — not
     // nothing, which is what a stopped round used to leave in the ledger.
     expect(transport.costUsd()).toBeCloseTo(
-      estimateCostUsd('claude-opus-5-5', {
+      estimateCostUsd('claude-opus-5-6', {
         ...STARTED_USAGE,
         output_tokens: tokensIn('Looking at the kitchen'.length + 'I will switch the'.length),
       }),
@@ -414,8 +414,45 @@ describe('a round stopped part-way, on each vendor', () => {
     expect(JSON.stringify(seen[0])).not.toContain('toolu_half');
   });
 
+  /**
+   * Opus 5.6 and Sonnet 5.6 send a reasoning summary whole once its block
+   * ends, and an empty delta about once a second until then. Passed on, each
+   * of those would be a frame to every open page with nothing in it.
+   */
+  it('passes on reasoning and never the empty deltas that hold the stream open', async () => {
+    const transport = createAnthropicTransport(options('claude-opus-5-6'));
+    anthropicStream.mockImplementationOnce(() => {
+      const reply = {
+        content: [
+          { type: 'thinking', thinking: 'Looking at the kitchen', signature: 'sig' },
+          { type: 'text', text: 'It is off.' },
+        ],
+        stop_reason: 'end_turn',
+        usage: STARTED_USAGE,
+      };
+      return {
+        on(event: string, handler: (delta: string) => void) {
+          if (event === 'thinking') for (const delta of ['', '', 'Looking at the kitchen']) handler(delta);
+          return this;
+        },
+        currentMessage: reply,
+        finalMessage: async () => reply,
+      };
+    });
+    transport.pushUser('is the kitchen off?');
+
+    const thinking: string[] = [];
+    const round = await transport.round(
+      { onThinking: (delta) => thinking.push(delta) },
+      new AbortController().signal,
+    );
+
+    expect(thinking).toEqual(['Looking at the kitchen']);
+    expect(round.said).toBe('It is off.');
+  });
+
   it('puts nothing on the history for a round stopped before a word', async () => {
-    const transport = createAnthropicTransport(options('claude-opus-5-5'));
+    const transport = createAnthropicTransport(options('claude-opus-5-6'));
     const stop = new AbortController();
     stop.abort(new StopRequested());
     anthropicStream.mockImplementationOnce((_params, { signal }) =>
@@ -434,7 +471,7 @@ describe('a round stopped part-way, on each vendor', () => {
   });
 
   it('still treats the watchdog as a failure with its sentence', async () => {
-    const transport = createAnthropicTransport(options('claude-opus-5-5'));
+    const transport = createAnthropicTransport(options('claude-opus-5-6'));
     const watchdog = new AbortController();
     anthropicStream.mockImplementationOnce((_params, { signal }) =>
       heldAnthropicReply('', 'Half', signal),
@@ -766,7 +803,7 @@ describe('a stop, in the runtime', () => {
       };
       return {
         provider: 'anthropic',
-        modelId: 'claude-opus-5-5',
+        modelId: 'claude-opus-5-6',
         effort: 'medium' as const,
         awaitingAnswer: () => false,
         costUsd: () => spent,
@@ -967,7 +1004,7 @@ describe('POST …/chat/:id/stop', () => {
     };
     return {
       provider: 'anthropic',
-      modelId: 'claude-opus-5-5',
+      modelId: 'claude-opus-5-6',
       effort: 'medium' as const,
       awaitingAnswer: () => false,
       costUsd: () => 0,

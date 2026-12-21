@@ -8,6 +8,14 @@ here — and keep it portable to BSD userland and **bash 3.2**, because
 has. `docs/zigbee.md` is canonical for detection and markers; the marker list
 in `deploy/install.sh` must stay accurate.
 
+**Under `pipefail`, never pipe a variable into `grep -q`** — `grep -q … <<<
+"$var"` instead. bash's `printf` and `echo` write a line at a time, `grep -q`
+leaves at its first match, and the writer's next line dies of SIGPIPE, so the
+pipe answers 141 and a match reads as none. `wifi-profile.sh` read a hub with
+Wi-Fi listed first as "no Wi-Fi radio" that way, now and then and most often
+under load, which is to say at boot; `test/deploy-wifi-profile.test.ts` pins it
+with a device list longer than a pipe holds.
+
 - **`install.sh`'s `@@…@@` markers are a wire protocol.** The Mac app, gethome studio, drives
   its whole install UI off them (`@@STEP@@`, `@@ERROR@@`, `@@WARN@@`,
   `@@BOARD@@`, `@@PAIRING@@`, `@@ZIGBEE_FOUND@@`, `@@ZIGBEE_MAYBE@@`,

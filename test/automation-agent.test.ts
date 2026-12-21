@@ -146,7 +146,7 @@ function conversationFor(homeDevices: { id: string; name: string }[] = []) {
   return createAutomationConversation({
     auth: { secret: 'sk-ant-test' },
     provider: 'anthropic',
-    modelId: 'claude-opus-5-5',
+    modelId: 'claude-opus-5-6',
     systemPrompt: 'system',
     taskPrompt: 'this home',
     log,
@@ -206,7 +206,7 @@ describe('the automation conversation', () => {
     // The parameters the loop actually sent — proof it went through `stream`,
     // since `create` would have thrown on the way in.
     expect(streamMock.mock.calls[0]?.[0]).toMatchObject({
-      model: 'claude-opus-5-5',
+      model: 'claude-opus-5-6',
       thinking: { type: 'adaptive', display: 'summarized' },
     });
   });
@@ -342,10 +342,9 @@ describe('the automation conversation', () => {
   /**
    * **Every request carries the one before it, unchanged, as its prefix.**
    *
-   * Opus 5.5 binds each thinking block to everything ahead of it — the system
-   * prompt, the tools and every earlier message — and for accounts created
-   * after 31 August 2026 a request that replays a block after any of those has
-   * changed is refused outright. The loop has only ever appended, which is
+   * Opus 5.6 binds each thinking block to everything ahead of it — the system
+   * prompt, the tools and every earlier message — and on every key a request
+   * that replays a block after any of those has changed is refused outright. The loop has only ever appended, which is
    * what makes it safe; this is what keeps it that way, since a well-meant
    * "tidy the history" edit would pass every other test here and fail every
    * conversation on the model the hub recommends.
@@ -1170,7 +1169,7 @@ describe('the chat service', () => {
       };
       const scripted: AutomationConversation = {
         provider: 'anthropic',
-        modelId: 'claude-opus-5-5',
+        modelId: 'claude-opus-5-6',
         effort: 'medium' as const,
         awaitingAnswer: () => false,
         costUsd: cost ?? (() => 0.12),
@@ -1697,8 +1696,8 @@ describe('the chat service', () => {
     // Read back as recorded — the provider and the id are facts about a run
     // that happened, and only the *label* is looked up.
     expect(summary?.spend?.provider).toBe('anthropic');
-    expect(summary?.spend?.modelId).toBe('claude-opus-5-5');
-    expect(summary?.spend?.model).toBe('Opus 5.5');
+    expect(summary?.spend?.modelId).toBe('claude-opus-5-6');
+    expect(summary?.spend?.model).toBe('Opus 5.6');
   });
 
   it('banks a turn as it lands, and still counts what is not on disk yet', async () => {
@@ -1742,7 +1741,7 @@ describe('the chat service', () => {
     spent = 0.2;
     const [summary] = await chat.list();
     expect(summary?.spend?.usd).toBeCloseTo(0.2);
-    expect(summary?.spend?.model).toBe('Opus 5.5');
+    expect(summary?.spend?.model).toBe('Opus 5.6');
   });
 
   it('records the delta on a second submission rather than the total twice', async () => {

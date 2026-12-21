@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { and, eq } from 'drizzle-orm';
 import { pino } from 'pino';
 import type { FastifyInstance } from 'fastify';
 import { buildServer } from '../src/api/server.js';
@@ -297,7 +298,7 @@ describe('the four chat routes', () => {
 
   it('takes a model, an effort and photos on all four routes, and hands them to the turn', async () => {
     const before = fakes.opened.length;
-    const extras = { model: 'claude-sonnet-5-5', effort: 'high', attachments: [photo()] };
+    const extras = { model: 'claude-sonnet-5-6', effort: 'high', attachments: [photo()] };
 
     const assistantStart = await post('/api/v1/assistant/chat', { message: 'what is this?', ...extras });
     expect(assistantStart.statusCode).toBe(201);
@@ -323,7 +324,7 @@ describe('the four chat routes', () => {
     const opened = fakes.opened.slice(before);
     // Opened **on** the model asked for — not on the home's default and then
     // switched — and every round was handed its photo and its effort.
-    expect(opened[0]?.modelId).toBe('claude-sonnet-5-5');
+    expect(opened[0]?.modelId).toBe('claude-sonnet-5-6');
     const rounds = opened.flatMap((entry) => entry.rounds);
     expect(rounds).toHaveLength(4);
     expect(rounds.every((round) => round.images === 1 && round.effort === 'high')).toBe(true);
@@ -493,6 +494,29 @@ describe('the four chat routes', () => {
     expect(after.statusCode).toBe(200);
     await idle();
     expect(chatPhotoBudget.inUse).toBe(0);
+  });
+
+  /** An app that read the list before the hub was updated still names the old id. */
+  it('runs a retired model as the one that replaced it, and writes down which ran', async () => {
+    const started = await post('/api/v1/assistant/chat', { message: 'hi', model: 'claude-sonnet-5-5' });
+    expect(started.statusCode).toBe(201);
+    const { sessionId, messages } = started.json() as { sessionId: string; messages: { data?: object }[] };
+    expect(messages[0]?.data).toMatchObject({ model: 'claude-sonnet-5-6' });
+    await idle();
+    const continued = await post(`/api/v1/assistant/chat/${sessionId}/messages`, {
+      message: 'again',
+      model: 'claude-opus-5-5',
+    });
+    expect(continued.statusCode).toBe(200);
+    await idle();
+    expect((await assistantChat.transcript(sessionId)).filter((row) => row.role === 'user').at(-1)?.data).toMatchObject(
+      { model: 'claude-opus-5-6' },
+    );
+
+    // Its vendor's key still decides: GPT-6.1 Sol's successor is OpenAI's too.
+    const otherVendor = await post('/api/v1/assistant/chat', { message: 'hi', model: 'gpt-6.1-sol' });
+    expect(otherVendor.statusCode).toBe(409);
+    expect((otherVendor.json() as { detail: string }).detail).toContain('OpenAI');
   });
 
   it('refuses a model this home cannot run, with a code and a sentence, before taking the message', async () => {
@@ -782,13 +806,13 @@ describe('a turn’s model, effort and photos, in the runtime', () => {
       },
     });
     const started = await assistant.start({ memberId, message: 'how warm is the hall?' });
-    await assistant.reply(started.sessionId, memberId, 'and the kitchen?', { model: 'claude-sonnet-5-5' });
+    await assistant.reply(started.sessionId, memberId, 'and the kitchen?', { model: 'claude-sonnet-5-6' });
     await assistant.reply(started.sessionId, memberId, 'and outside?');
     release();
     await assistant.idle();
 
     const moved = fakes.opened[1];
-    expect(moved?.modelId).toBe('claude-sonnet-5-5');
+    expect(moved?.modelId).toBe('claude-sonnet-5-6');
     const primed = moved?.sent[0] ?? '';
     expect(primed).toContain('They said: how warm is the hall?');
     expect(primed).toContain('You said: The hall is at 21°.');
@@ -969,7 +993,7 @@ describe('a turn’s model, effort and photos, in the runtime', () => {
     // A photo rebases it; another model switches it.
     await chat.reply(started.sessionId, memberId, 'make it 11:30', { images: [photo()] });
     await chat.idle();
-    await chat.reply(started.sessionId, memberId, 'thanks', { model: 'claude-sonnet-5-5' });
+    await chat.reply(started.sessionId, memberId, 'thanks', { model: 'claude-sonnet-5-6' });
     await chat.idle();
     expect(fakes.opened).toHaveLength(3);
     for (const opened of fakes.opened) expect(opened.taskPrompt).not.toContain('YOU ARE EDITING');
@@ -979,9 +1003,9 @@ describe('a turn’s model, effort and photos, in the runtime', () => {
     const automationId = (first?.data as { automationId: string }).automationId;
     const editing = await chat.start({ memberId, message: 'make it later', automationId });
     await chat.idle();
-    await chat.reply(editing.sessionId, memberId, 'on sonnet', { model: 'claude-sonnet-5-5' });
+    await chat.reply(editing.sessionId, memberId, 'on sonnet', { model: 'claude-sonnet-5-6' });
     await chat.idle();
-    expect(fakes.opened.at(-1)?.modelId).toBe('claude-sonnet-5-5');
+    expect(fakes.opened.at(-1)?.modelId).toBe('claude-sonnet-5-6');
     expect(fakes.opened.at(-1)?.taskPrompt).toContain('YOU ARE EDITING');
   });
 
@@ -1027,16 +1051,16 @@ describe('a turn’s model, effort and photos, in the runtime', () => {
     const { assistant, fakes } = await runtimes();
     const started = await assistant.start({ memberId, message: 'first' });
     await assistant.idle();
-    expect(fakes.opened[0]?.modelId).toBe('claude-opus-5-5');
+    expect(fakes.opened[0]?.modelId).toBe('claude-opus-5-6');
     // Spend the turn's own bank did not see — the shape of a round still
     // running up cost when the next message arrives.
     fakes.opened[0]!.spent += 0.05;
 
-    await assistant.reply(started.sessionId, memberId, 'second', { model: 'claude-sonnet-5-5' });
+    await assistant.reply(started.sessionId, memberId, 'second', { model: 'claude-sonnet-5-6' });
     await assistant.idle();
 
     const moved = fakes.opened[1];
-    expect(moved?.modelId).toBe('claude-sonnet-5-5');
+    expect(moved?.modelId).toBe('claude-sonnet-5-6');
     // Primed with what came *before* this message, which is then the message.
     expect(moved?.sent[0]).toContain('They said: first');
     expect(moved?.sent[0]).not.toContain('They said: second');
@@ -1045,8 +1069,8 @@ describe('a turn’s model, effort and photos, in the runtime', () => {
     const rows = await ledger(started.sessionId);
     const on = (model: string) =>
       rows.filter((row) => row.modelId === model).reduce((sum, row) => sum + (row.costUsd ?? 0), 0);
-    expect(on('claude-opus-5-5')).toBeCloseTo(0.06, 6);
-    expect(on('claude-sonnet-5-5')).toBeCloseTo(0.01, 6);
+    expect(on('claude-opus-5-6')).toBeCloseTo(0.06, 6);
+    expect(on('claude-sonnet-5-6')).toBeCloseTo(0.01, 6);
   });
 
   it('does not switch for a message that names the model already answering', async () => {
@@ -1054,10 +1078,10 @@ describe('a turn’s model, effort and photos, in the runtime', () => {
     const started = await assistant.start({
       memberId,
       message: 'first',
-      turn: { model: 'claude-sonnet-5-5' },
+      turn: { model: 'claude-sonnet-5-6' },
     });
     await assistant.idle();
-    await assistant.reply(started.sessionId, memberId, 'second', { model: 'claude-sonnet-5-5' });
+    await assistant.reply(started.sessionId, memberId, 'second', { model: 'claude-sonnet-5-6' });
     await assistant.idle();
     expect(fakes.opened).toHaveLength(1);
     expect(fakes.opened[0]?.sent).toHaveLength(2);
@@ -1080,6 +1104,31 @@ describe('a turn’s model, effort and photos, in the runtime', () => {
     expect(fakes.opened.at(-1)?.modelId).toBe('claude-haiku-5-5');
   });
 
+  /**
+   * Updating a hub restarts it, so every conversation is revived afterwards —
+   * and a chat put on the cheaper Claude used to come back on the home's
+   * default, at twice the price, the day its model was replaced.
+   */
+  it('revives a chat on the model that replaced its own, never on the home’s', async () => {
+    const { assistant, fakes } = await runtimes();
+    const started = await assistant.start({
+      memberId,
+      message: 'first',
+      turn: { model: 'claude-sonnet-5-6' },
+    });
+    await assistant.idle();
+    await assistant.close(started.sessionId);
+    // The row as a build that still offered Sonnet 5.5 wrote it.
+    await handle!.db
+      .update(chatTable)
+      .set({ data: { model: 'claude-sonnet-5-5' } })
+      .where(and(eq(chatTable.sessionId, started.sessionId), eq(chatTable.role, 'user')));
+
+    await assistant.reply(started.sessionId, memberId, 'again');
+    await assistant.idle();
+    expect(fakes.opened.at(-1)?.modelId).toBe('claude-sonnet-5-6');
+  });
+
   it('revives on the home’s own model when the chosen one can no longer run', async () => {
     await settings.setAiKey('openai', 'sk-proj-test');
     const { assistant, fakes } = await runtimes();
@@ -1095,7 +1144,7 @@ describe('a turn’s model, effort and photos, in the runtime', () => {
 
     await assistant.reply(started.sessionId, memberId, 'again');
     await assistant.idle();
-    expect(fakes.opened.at(-1)?.modelId).toBe('claude-opus-5-5');
+    expect(fakes.opened.at(-1)?.modelId).toBe('claude-opus-5-6');
   });
 
   it('runs a typed round at the effort it asked for, and writes that down', async () => {

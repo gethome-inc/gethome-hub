@@ -6,7 +6,14 @@ import type { AutomationDocument } from '../src/automations/schema.js';
 import type { EndpointState } from '../src/schema/index.js';
 import { spokenStateDigest } from '../src/ai/assistant-prompts.js';
 import { liveHistory, liveInstructions } from '../src/ai/voice/prompts.js';
-import { LIVE_HISTORY_CHARS, LIVE_HISTORY_MESSAGE_CHARS, LIVE_HISTORY_MESSAGES } from '../src/ai/voice/live-wire.js';
+import {
+  LIVE_HISTORY_CHARS,
+  LIVE_HISTORY_MESSAGE_CHARS,
+  LIVE_HISTORY_MESSAGE_TOKENS,
+  LIVE_HISTORY_MESSAGES,
+  LIVE_HISTORY_TOKENS,
+} from '../src/ai/voice/live-wire.js';
+import { estimateTokens } from '../src/ai/voice/token-estimate.js';
 
 /**
  * The two halves of the voice prompt that are pure functions. The rest of what
@@ -238,6 +245,51 @@ describe('the voice prompt', () => {
     }
     expect(history.at(-1)?.content[0].text.startsWith('11')).toBe(true);
     expect(history).not.toHaveLength(0);
+  });
+
+  /**
+   * **And in tokens, which is the bound the characters were standing in for.**
+   *
+   * The character budget was set from Cyrillic, at two characters to the
+   * token. Chinese is about one, so six thousand characters of it is past
+   * 8,192 tokens before any per-message overhead — the same refusal, on every
+   * attempt, in exactly the homes least likely to be testing this.
+   */
+  it('keeps a budget in estimated tokens too, which a Chinese conversation reaches first', () => {
+    const rows: ChatMessageWire[] = Array.from({ length: 12 }, (_, index) => ({
+      id: String(index),
+      at: new Date(Date.UTC(2026, 8, 14, 10, 0, index)).toISOString(),
+      role: index % 2 === 0 ? ('user' as const) : ('agent' as const),
+      text: `${index}${'客厅的灯已经关了'.repeat(200)}`,
+    }));
+
+    const history = liveHistory(rows);
+    const texts = history.map((message) => message.content[0].text);
+    const tokens = texts.reduce((total, text) => total + estimateTokens(text), 0);
+    expect(tokens).toBeLessThanOrEqual(LIVE_HISTORY_TOKENS);
+    for (const text of texts) {
+      expect(estimateTokens(text)).toBeLessThanOrEqual(LIVE_HISTORY_MESSAGE_TOKENS);
+    }
+    // The characters alone would have let more through: it is the token bound
+    // doing the work here, not the old one by coincidence.
+    expect(texts.join('').length).toBeLessThan(LIVE_HISTORY_CHARS);
+    expect(texts.at(-1)?.startsWith('11')).toBe(true);
+    expect(history).not.toHaveLength(0);
+  });
+
+  /** A conversation in English or Russian is held exactly where it always was. */
+  it('changes nothing for Latin or Cyrillic, where the character bounds bind first', () => {
+    const rows: ChatMessageWire[] = Array.from({ length: 12 }, (_, index) => ({
+      id: String(index),
+      at: new Date(Date.UTC(2026, 8, 14, 10, 0, index)).toISOString(),
+      role: index % 2 === 0 ? ('user' as const) : ('agent' as const),
+      text: `${index}${'Свет на кухне выключен. '.repeat(20)}`,
+    }));
+    const texts = liveHistory(rows).map((message) => message.content[0].text);
+    // Each row is under the per-message bound in both units, so every one is
+    // carried whole — twelve of them, inside both totals.
+    expect(texts).toHaveLength(12);
+    expect(texts.every((text, index) => text === rows[index]?.text)).toBe(true);
   });
 
   /**

@@ -254,6 +254,71 @@ Green `typecheck` + `test` is the bar for every change. The e2e suites
 adaptation) are the proof it all works — run them for any
 adapter/registry/API change.
 
+## Every pull request gets an independent review before it is ready
+
+**Every pull request we open is reviewed by an agent that did not write it**,
+whichever branch it targets and however small it is. It is not ready, and is not
+reported as ready to merge, until that review is done and every comment on it is
+handled. Never push to `main`, and never merge on your own: merging is
+releasing, and the owner says when.
+
+Codex reviewing the same pull request does not replace this. It looks once, when
+the pull request opens, and again only when asked, so a fix pushed after that is
+code nobody has read. Dependabot's own pull requests are not ours and don't need
+this review.
+
+1. **Once the pull request is open, have that agent review the whole diff
+   against its base branch.** Open it for review, not as a draft, because Codex
+   skips drafts. Use a fresh subagent, never a fork of the session that wrote the
+   code. Give it the diff, the goal and the rules the change has to keep
+   (*Shipped* above, and the `CLAUDE.md` of each directory it touches), not your
+   own conclusions. It reports to you, not on the pull request.
+2. **Wait for CI and for Codex to finish.** Codex's summary comment says when it
+   has, usually within ten minutes, and for which commit: after you ask again it
+   goes on saying *Completed* for the old one until the new run starts. Sometimes
+   it never starts, or says it is running for ever: after 30 minutes ask once with
+   `@codex review`, and if another 30 bring nothing, go on and say so in step 7.
+   **Then read everything written there**, with `gh api --paginate` (without it
+   only the first 30 items come back):
+   `repos/gethome-inc/gethome-hub/pulls/<n>/comments` (inline),
+   `repos/gethome-inc/gethome-hub/pulls/<n>/reviews` (summaries) and
+   `repos/gethome-inc/gethome-hub/issues/<n>/comments` (the conversation).
+3. **Check each finding before acting on it**, whoever it came from: reproduce
+   it with a test, or on a real hub. A reviewer can be right about one case and
+   wrong about another.
+4. **Fix what is real**, with a test where one fits, and push once `typecheck`
+   and `test` are green. A real problem that was there before the change is fixed
+   too: here if it is small, in a pull request of its own if it is not. A security
+   hole that `main` already ships goes to the owner first, in the session, before
+   anything public mentions it.
+5. **Answer each thread and resolve it**: which commit fixes it and how that was
+   checked, or why nothing changed. A finding that moved to a pull request of its
+   own, Codex's included, is answered with a link to that one and resolved.
+   Resolving is GraphQL's `resolveReviewThread`, with the thread ids from
+   `pullRequest { reviewThreads(first: 100) { nodes { id isResolved comments(first: 1) { nodes { databaseId } } } } }`.
+   *Codex's review comments* below has the rest of the rule for Codex's.
+6. **Have an agent that did not write the fixes review them once**, since they
+   can bring problems of their own. Fix what is real there too, but don't ask for
+   a third review. The `@codex review` that a top-level finding of Codex's needs
+   is not one, but ask for it once per push: if the same finding comes back on
+   unchanged code, link the earlier answer and go on.
+7. **After the last push, wait for CI again**, and for Codex if you asked it
+   again, with the same limit as in step 2, **and read new comments.** Only then
+   tell the owner, in the session, that the pull request is ready: what the
+   reviews found, what is still open and why, which fixes nobody reviewed, and
+   what was not tried on hardware.
+
+## After a pull request merges, its branch is deleted
+
+**GitHub deletes a pull request's branch when it merges**, and that setting
+stays on. Every pushed branch has a `bundle-<branch>` prerelease that anybody can
+install with `--branch`, and `bundle-cleanup.yml` removes it only once the branch
+is gone. Further work on the same feature starts a fresh branch from `main`.
+
+The local worktree is yours to remove, then the branch, never by force. Look
+first with `git -C <path> status --ignored`: `git worktree remove` deletes
+ignored files without a word, a hub's `data/` included.
+
 ## Architecture: the boundaries that matter
 
 - **`src/schema/` is dependency-free** (zod only) and is the single source of
