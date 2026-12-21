@@ -4,9 +4,12 @@ import { isWordless, type ChatMessageWire } from '../chat/chat-runtime.js';
 import {
   LIVE_HISTORY_CHARS,
   LIVE_HISTORY_MESSAGE_CHARS,
+  LIVE_HISTORY_MESSAGE_TOKENS,
   LIVE_HISTORY_MESSAGES,
+  LIVE_HISTORY_TOKENS,
   type LiveHistoryMessage,
 } from './live-wire.js';
+import { clipToBound, estimateTokens } from './token-estimate.js';
 
 /**
  * How many device names the voice is given.
@@ -241,11 +244,12 @@ function spokenText(row: ChatMessageWire): string {
  * Three rules. **Only what was actually said**: `user` and the agent's own
  * answers, where a `question`, a `preview` or a `handoff` row is a page's
  * interaction and reads as nonsense out loud. **Bounded twice** — the last few
- * messages, *and* a budget in characters, because the API caps this list at
- * both 128 messages and 8,192 tokens and only the first of those is a count
- * anything here could keep by itself (`LIVE_HISTORY_CHARS` has the arithmetic,
- * and why a row of 4,000 characters made a dozen of them a refusal rather than
- * a long prompt). And **roles carry their own content type**: `input_text` for
+ * messages, *and* a budget in characters and in estimated tokens, because the
+ * API caps this list at both 128 messages and 8,192 tokens and only the first
+ * of those is a count anything here could keep exactly (`LIVE_HISTORY_CHARS`
+ * has the arithmetic, and why a row of 4,000 characters made a dozen of them a
+ * refusal rather than a long prompt; `LIVE_HISTORY_TOKENS` why characters
+ * alone were not enough in a home that speaks Chinese). And **roles carry their own content type**: `input_text` for
  * what the person said, `output_text` for what the assistant said, which is
  * the API's own asymmetry rather than ours.
  *
@@ -259,18 +263,26 @@ export function liveHistory(rows: ChatMessageWire[]): LiveHistoryMessage[] {
     .slice(-LIVE_HISTORY_MESSAGES);
 
   const kept: LiveHistoryMessage[] = [];
-  let budget = LIVE_HISTORY_CHARS;
+  let chars = LIVE_HISTORY_CHARS;
+  let tokens = LIVE_HISTORY_TOKENS;
   for (let index = spoken.length - 1; index >= 0; index -= 1) {
     const row = spoken[index];
     if (row === undefined) continue;
     // Clipped before it is measured, so one long answer costs what it is
-    // allowed to cost rather than the whole budget.
-    const text = spokenText(row).slice(0, LIVE_HISTORY_MESSAGE_CHARS);
+    // allowed to cost rather than the whole budget — in characters *and* in
+    // estimated tokens, since the API counts the second and a Chinese or
+    // Japanese conversation reaches it on far fewer of the first.
+    const text = clipToBound(spokenText(row), {
+      chars: LIVE_HISTORY_MESSAGE_CHARS,
+      tokens: LIVE_HISTORY_MESSAGE_TOKENS,
+    });
     // A row with nothing to say out loud is left out rather than sent as an
     // empty message, which is a request the API is entitled to refuse.
     if (text.trim().length === 0) continue;
-    if (text.length > budget) break;
-    budget -= text.length;
+    const cost = estimateTokens(text);
+    if (text.length > chars || cost > tokens) break;
+    chars -= text.length;
+    tokens -= cost;
     kept.push(
       row.role === 'user'
         ? {

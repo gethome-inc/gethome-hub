@@ -290,6 +290,9 @@ function hub(): Hub {
   };
 }
 
+/** Device rows enough to outlast a pipe's buffer — see the radio-check tests. */
+const PAST_A_PIPE = 10_000;
+
 /** A hub on Keti whose profile is the hand-written keyfile. */
 function onKeti(): Hub {
   const h = hub();
@@ -632,10 +635,41 @@ describe('putting the profile back at boot', () => {
       expect(h.restored()).toBe('');
     });
 
+    /**
+     * **The radio check read a list, and under `pipefail` a pipe into `grep -q`
+     * can lose.** bash's printf writes each line on its own; `grep -q` leaves at
+     * the first match and the next write dies of SIGPIPE, so the pipe answered
+     * 141 and a hub with Wi-Fi listed first was "a machine with no Wi-Fi radio"
+     * — seen as this suite failing one CI run in many. A list longer than a
+     * pipe holds (64 KiB on Linux) makes the losing order certain rather than
+     * likely: the writer blocks with lines still to go, the reader takes the
+     * first and leaves, and the next write is the SIGPIPE. That is what pins it.
+     */
+    it('a hub whose Wi-Fi is listed first, above every other device, is still one with a radio', () => {
+      const h = stranded();
+      h.devices(['wifi:disconnected', ...Array.from({ length: PAST_A_PIPE }, () => 'loopback:connected (externally)')]);
+      const output = h.run('restore');
+      expect(output).not.toContain('no Wi-Fi radio');
+      expect(h.restored()).not.toBe('');
+    });
+
     it('a hub with Ethernet coming up, even before it has a route', () => {
       const h = stranded();
       h.devices(['ethernet:connecting (getting IP configuration)', 'wifi:disconnected']);
       h.run('restore');
+      expect(h.restored()).toBe('');
+    });
+
+    it('a hub with Ethernet listed first, above every other device', () => {
+      // The same race on the other check: a hub on a cable read as stranded.
+      const h = stranded();
+      h.devices([
+        'ethernet:connected',
+        ...Array.from({ length: PAST_A_PIPE }, () => 'loopback:connected (externally)'),
+        'wifi:disconnected',
+      ]);
+      const output = h.run('restore');
+      expect(output).toContain('on the network another way');
       expect(h.restored()).toBe('');
     });
 
