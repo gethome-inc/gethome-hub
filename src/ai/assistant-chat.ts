@@ -437,9 +437,10 @@ export class AssistantChat extends ChatRuntime<AssistantTurn> {
      */
     /**
      * **A conversation that chose its own model runs on it** — the chat's own
-     * picker, which moves this conversation and nobody else's — while that
-     * model is still offered and its vendor's key usable. Resolved through
-     * `requestedAgentModel` so the vendor rules stay in one place; anything it
+     * picker, which moves this conversation and nobody else's — or on that
+     * model's successor once it is retired, while its vendor's key is usable.
+     * Resolved through `requestedAgentModel` so those rules stay in one place;
+     * anything it
      * cannot run falls back to the home's setting below.
      */
     const chosen =

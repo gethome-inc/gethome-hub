@@ -34,6 +34,7 @@ import type { ZigbeeAdapter } from '../adapters/zigbee/adapter.js';
 import {
   AGENT_MODELS,
   agentProviderOf,
+  offeredAgentModel,
   effectiveModel,
   isSupportedModel,
   modelLabel,
@@ -4859,6 +4860,14 @@ export async function buildServer(deps: ApiDeps): Promise<FastifyInstance> {
     .object({ message: z.string().trim().max(2_000), ...chatTurnFields })
     .refine(saysSomething, saysSomethingIssue);
 
+  /**
+   * The model a message will run on: the one it named, or the one that
+   * replaced it. An app that read the list before this hub was updated goes on
+   * naming a retired id until it reads it again, and the row the message
+   * becomes must say what answered rather than what was asked for.
+   */
+  const runsOn = (model: string): string => offeredAgentModel(model)?.modelId ?? model;
+
   /** The parsed extras, as the turn the runtime runs. */
   const turnOf = (body: {
     model?: string | undefined;
@@ -4877,7 +4886,7 @@ export async function buildServer(deps: ApiDeps): Promise<FastifyInstance> {
       return undefined;
     }
     return {
-      ...(body.model !== undefined ? { model: body.model } : {}),
+      ...(body.model !== undefined ? { model: runsOn(body.model) } : {}),
       ...(body.effort !== undefined ? { effort: body.effort } : {}),
       ...(images.length > 0 ? { images } : {}),
       ...(images.length > 0 && body.keepPhotos === true ? { keepPhotos: true } : {}),
@@ -4892,8 +4901,8 @@ export async function buildServer(deps: ApiDeps): Promise<FastifyInstance> {
    * reuse of `ai_not_configured`: that one sends an app to add a key, and the
    * fix here is usually to pick another model from a list the app already has.
    * `detail` names which, because an older app shows it for a code it has never
-   * met. Two cases. An id no agent is offered — a typo, a model retired since
-   * the app read the list. And an offered model whose vendor has no usable key
+   * met. Two cases. An id no agent can run — a typo; a model retired since the
+   * app read the list runs as its successor instead (`runsOn`). And a model whose vendor has no usable key
    * here while the other vendor's does, since the picker draws both vendors'
    * models. A home with no usable key at all is left to the conversation's own
    * refusal, which is the more useful sentence: there is nothing to pick.
@@ -5069,7 +5078,7 @@ export async function buildServer(deps: ApiDeps): Promise<FastifyInstance> {
       try {
         const outcome = await deps.automationChat.retry(id, request.member!.id, {
           ...turnOf(body),
-          model: body.model,
+          model: runsOn(body.model),
         });
         return retryAnswer(id, outcome, reply);
       } catch (error) {
@@ -5204,7 +5213,7 @@ export async function buildServer(deps: ApiDeps): Promise<FastifyInstance> {
       try {
         const outcome = await deps.assistantChat.retry(id, request.member!.id, {
           ...turnOf(body),
-          model: body.model,
+          model: runsOn(body.model),
         });
         return retryAnswer(id, outcome, reply);
       } catch (error) {

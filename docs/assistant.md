@@ -194,7 +194,7 @@ no other model takes it. **The old conversation's spend is banked first and the 
 cursor reset after**, or the delta `record` writes would lose what the old one
 ran up since its last row and under-record the new one until it caught up. A
 revived conversation reopens on the model the newest message that named one
-asked for, while it is offered and its key usable; a message naming none leaves
+asked for, or on the one that replaced it, while its key is usable; a message naming none leaves
 a conversation on what it is running, live or revived, so the two cannot
 disagree. A model this home cannot run is refused at the route
 (`409 model_unavailable`) before the message is taken.

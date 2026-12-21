@@ -1735,7 +1735,8 @@ export abstract class ChatRuntime<Turn extends { kind: string }> {
      * rows — or the one this message asks for. Without this a chat somebody
      * had moved to Sonnet came back on the home's default after every restart
      * and idle sweep, which is most of the time a conversation is reopened,
-     * with nothing on screen to say it had changed.
+     * with nothing on screen to say it had changed. One retired since runs as
+     * its successor (`requestedAgentModel`), so an update keeps the tier too.
      */
     const chosen = model ?? modelFromRows(rows);
     const recalled = rows.slice(-RECAP_MAX_ROWS);

@@ -1119,11 +1119,14 @@ domains — update them in the same change.
   against `requestedAgentModel`, `409 model_unavailable` before anything is
   written) moves this conversation and nobody else's; the home's columns are
   untouched. `requestedAgentModel` is deliberately narrower than
-  `effectiveAgentModel` and goes *through* it: a stored column nobody chose must
+  `effectiveAgentModel`: a stored column nobody chose must
   never become a refusal, but a pick somebody made a moment ago must never be
   quietly answered by a different vendor, so an id it cannot run is `null` and
   the subclass falls back to the home's setting only for a *revived*
-  conversation. Four rules. **A switch happens when the turn begins**, inside
+  conversation. **A retired pick is succeeded, not refused** (`offeredAgentModel`):
+  same vendor, same tier, and said rather than hidden, since the route writes the
+  model that will run onto the person's row. Refused, updating a hub moved a chat
+  on the cheaper tier onto the home's default at twice the price. Four rules. **A switch happens when the turn begins**, inside
   the per-session chain (`exchange` → `switchModel`), never when the message is
   taken — a switch queued behind a running round must not pull the
   conversation out from under it. **It is `revive()` on purpose**: a fresh

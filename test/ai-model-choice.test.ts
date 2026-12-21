@@ -45,6 +45,7 @@ const {
   effectiveModel,
   estimateCostUsd,
   modelLabel,
+  requestedAgentModel,
 } = await import('../src/ai/models.js');
 const { openTestDb, resetDb } = await import('./helpers/db.js');
 const { settings: settingsTable } = await import('../src/db/schema.js');
@@ -295,6 +296,18 @@ describe('which model an agent is given once its own is retired', () => {
       provider: 'anthropic',
       modelId: 'claude-sonnet-5-6',
     });
+  });
+
+  /** A chat's own pick follows the same chain, and only with its vendor's key. */
+  it('moves a chat’s own pick to its successor too, and never to another vendor', () => {
+    expect(requestedAgentModel('claude-sonnet-5-5', both)).toEqual({
+      provider: 'anthropic',
+      modelId: 'claude-sonnet-5-6',
+    });
+    expect(requestedAgentModel('gpt-6.1-sol', both)).toEqual({ provider: 'openai', modelId: 'gpt-6.2-sol' });
+    expect(requestedAgentModel('claude-sonnet-5-5', { anthropic: false, openai: true })).toBeNull();
+    expect(requestedAgentModel('claude-nonsense-9', both)).toBeNull();
+    expect(requestedAgentModel(undefined, both)).toBeNull();
   });
 
   it('leaves every model still offered exactly where it is', () => {

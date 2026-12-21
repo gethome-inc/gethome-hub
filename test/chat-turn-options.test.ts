@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { and, eq } from 'drizzle-orm';
 import { pino } from 'pino';
 import type { FastifyInstance } from 'fastify';
 import { buildServer } from '../src/api/server.js';
@@ -493,6 +494,29 @@ describe('the four chat routes', () => {
     expect(after.statusCode).toBe(200);
     await idle();
     expect(chatPhotoBudget.inUse).toBe(0);
+  });
+
+  /** An app that read the list before the hub was updated still names the old id. */
+  it('runs a retired model as the one that replaced it, and writes down which ran', async () => {
+    const started = await post('/api/v1/assistant/chat', { message: 'hi', model: 'claude-sonnet-5-5' });
+    expect(started.statusCode).toBe(201);
+    const { sessionId, messages } = started.json() as { sessionId: string; messages: { data?: object }[] };
+    expect(messages[0]?.data).toMatchObject({ model: 'claude-sonnet-5-6' });
+    await idle();
+    const continued = await post(`/api/v1/assistant/chat/${sessionId}/messages`, {
+      message: 'again',
+      model: 'claude-opus-5-5',
+    });
+    expect(continued.statusCode).toBe(200);
+    await idle();
+    expect((await assistantChat.transcript(sessionId)).filter((row) => row.role === 'user').at(-1)?.data).toMatchObject(
+      { model: 'claude-opus-5-6' },
+    );
+
+    // Its vendor's key still decides: GPT-6.1 Sol's successor is OpenAI's too.
+    const otherVendor = await post('/api/v1/assistant/chat', { message: 'hi', model: 'gpt-6.1-sol' });
+    expect(otherVendor.statusCode).toBe(409);
+    expect((otherVendor.json() as { detail: string }).detail).toContain('OpenAI');
   });
 
   it('refuses a model this home cannot run, with a code and a sentence, before taking the message', async () => {
@@ -1078,6 +1102,31 @@ describe('a turn’s model, effort and photos, in the runtime', () => {
     await assistant.reply(started.sessionId, memberId, 'again');
     await assistant.idle();
     expect(fakes.opened.at(-1)?.modelId).toBe('claude-haiku-5-5');
+  });
+
+  /**
+   * Updating a hub restarts it, so every conversation is revived afterwards —
+   * and a chat put on the cheaper Claude used to come back on the home's
+   * default, at twice the price, the day its model was replaced.
+   */
+  it('revives a chat on the model that replaced its own, never on the home’s', async () => {
+    const { assistant, fakes } = await runtimes();
+    const started = await assistant.start({
+      memberId,
+      message: 'first',
+      turn: { model: 'claude-sonnet-5-6' },
+    });
+    await assistant.idle();
+    await assistant.close(started.sessionId);
+    // The row as a build that still offered Sonnet 5.5 wrote it.
+    await handle!.db
+      .update(chatTable)
+      .set({ data: { model: 'claude-sonnet-5-5' } })
+      .where(and(eq(chatTable.sessionId, started.sessionId), eq(chatTable.role, 'user')));
+
+    await assistant.reply(started.sessionId, memberId, 'again');
+    await assistant.idle();
+    expect(fakes.opened.at(-1)?.modelId).toBe('claude-sonnet-5-6');
   });
 
   it('revives on the home’s own model when the chosen one can no longer run', async () => {

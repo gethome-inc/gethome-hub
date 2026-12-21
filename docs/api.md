@@ -2185,9 +2185,14 @@ to draw: `efforts` (the whole vocabulary, `["low","medium","high"]`) and
   what a [revived conversation](assistant.md#two-agents-one-runtime) loses: the
   model's reasoning and an outstanding question. **A message that names no model
   leaves the conversation on what it is running**, live or revived (a revived
-  one reopens on the model the newest message that named one asked for, while it
-  is still offered and its key usable — otherwise on that agent's setting). To
-  go back to the home's choice, send the id that agent's setting resolves to. An id no agent is offered, or
+  one reopens on the model the newest message that named one asked for, while its
+  key is usable — otherwise on that agent's setting). To
+  go back to the home's choice, send the id that agent's setting resolves to.
+  **A retired id runs as the model that replaced it**, on this field and in a
+  revived conversation alike: a chat put on Sonnet 5.5 carries on on Sonnet 5.6,
+  and the message's own row (`data.model`) names the model that ran. An older
+  hub refused one with the `409` below, so an app should still re-read `choices`
+  when it meets that code. An id this hub never ran, or
   a model whose vendor has no usable key while the other vendor's does, is
   `409 {error: "model_unavailable", detail}` — refused **before** the message is
   taken, so nothing is written for a turn that would not run. A home with no

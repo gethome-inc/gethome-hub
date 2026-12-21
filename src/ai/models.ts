@@ -728,7 +728,24 @@ function onOffer(
 const MAX_SUCCESSION_HOPS = 8;
 
 /**
- * Which provider a model id belongs to, among the ones an agent is offered.
+ * The model an agent runs for `modelId`, and whose it is: the id itself while
+ * it is offered, and the first along its succession chain that is once it has
+ * been retired.
+ *
+ * `null` for an id no build ever ran, or one whose chain ends off the list.
+ */
+export function offeredAgentModel(
+  modelId: string | null | undefined,
+): { provider: AiProvider; modelId: string } | null {
+  const provider = knownProviderOf(modelId);
+  if (provider === null) return null;
+  const offered = onOffer(provider, modelId, AGENT_MODELS[provider].choices);
+  return offered === null ? null : { provider, modelId: offered };
+}
+
+/**
+ * Which provider a model id belongs to, among the ones an agent is offered —
+ * a retired id counting as the model that replaced it.
  *
  * **The provider follows the model, and there is no second stored column.**
  * Ids do not collide across vendors (`claude-…` against `gpt-…`) — `priceOf`
@@ -737,15 +754,11 @@ const MAX_SUCCESSION_HOPS = 8;
  * vendor picker is a control that writes that vendor's model id rather than a
  * second setting that can disagree with the first.
  *
- * `null` for an id no agent list offers, which is a real answer: a hand-edited
- * column, or a model retired between builds.
+ * `null` for an id no agent can run, which is a real answer: a hand-edited
+ * column, or a typo.
  */
 export function agentProviderOf(modelId: string | null | undefined): AiProvider | null {
-  if (typeof modelId !== 'string') return null;
-  for (const provider of Object.keys(AGENT_MODELS) as AiProvider[]) {
-    if (AGENT_MODELS[provider].choices.some((choice) => choice.id === modelId)) return provider;
-  }
-  return null;
+  return offeredAgentModel(modelId)?.provider ?? null;
 }
 
 /** Which providers an agent could actually authenticate as, right now. */
@@ -810,21 +823,25 @@ export function effectiveAgentModel(
  * fallback, because a stored column nobody chose must never become a refusal.
  * A chat's own pick is a different thing: somebody chose it a moment ago from
  * the list this hub offered, so quietly running something else would be the
- * picker lying about what answered. So an id no agent is offered, or one whose
+ * picker lying about what answered. So an id no agent can run, or one whose
  * vendor has no usable key, is `null` here — the route says so
  * (`409 model_unavailable`), and a revived conversation falls back to the
  * home's setting rather than to a vendor guessed by the resolver.
  *
- * What it does answer still goes **through** `effectiveAgentModel`, so the
- * vendor and key rules stay written once.
+ * **A retired pick is succeeded, as a home's setting is.** It used to be
+ * `null` too, so updating a hub moved a chat somebody had put on Sonnet 5.5
+ * onto the home's own model — Opus, at twice the price, or the other vendor's
+ * — and refused the next message from an app still holding the older list. The
+ * successor is the same vendor's and the same tier's, and it is not a silent
+ * swap: the route writes the model that will run onto the person's row, and
+ * the conversation's header names it.
  */
 export function requestedAgentModel(
   modelId: string | null | undefined,
   usable: UsableProviders,
 ): { provider: AiProvider; modelId: string } | null {
-  const provider = agentProviderOf(modelId);
-  if (provider === null || !usable[provider]) return null;
-  return effectiveAgentModel(modelId, usable);
+  const offered = offeredAgentModel(modelId);
+  return offered !== null && usable[offered.provider] ? offered : null;
 }
 
 /**
