@@ -190,6 +190,11 @@ export class VoiceDelegation {
   private readonly seen = new Set<string>();
   /** Numbers our own appends, so two in one millisecond are still two ids. */
   private sequence = 0;
+  /**
+   * The line came back from a drop the replay could not cover, so what is
+   * being said now may have begun in the hole — see `reattached`.
+   */
+  private unsure = false;
 
   constructor(private readonly options: VoiceDelegationOptions) {}
 
@@ -354,6 +359,13 @@ export class VoiceDelegation {
     const opens = this.separator(start, previousEnd);
     const newest = this.heard[this.heard.length - 1];
     if (opens || newest === undefined) {
+      if (this.unsure && newest !== undefined) {
+        // A pause seen on both sides of it, both after the line came back:
+        // what came before it may have begun in the hole, and what follows
+        // it did not. The first is let go and the request is whole again.
+        this.heard = [];
+        this.unsure = false;
+      }
       this.heard.push({ text: delta, start, end, answered: false });
       // **Opening a new one is what retires the last**, and it has to be here
       // as well as on the voice's own speech: at the moment the voice answers,
@@ -431,6 +443,21 @@ export class VoiceDelegation {
   private async answer(delegationId: string, offset?: number): Promise<void> {
     if (this.claimed.has(delegationId)) return;
     this.claimed.add(delegationId);
+
+    if (this.unsure) {
+      // **Possibly half a request, so not carried out.** The person may have
+      // begun it while the line was down — the replay brings back only its
+      // last three seconds — and "the heater on" is the tail of "don't turn
+      // the heater on" as easily as of "turn the heater on". Asking again
+      // costs a sentence; a request carried out on half of itself is the
+      // house doing something nobody asked for.
+      this.unsure = false;
+      this.heard = [];
+      this.askedUntil = offset ?? this.latestEnd ?? this.latestStart;
+      this.options.log.info('voice: a request may have begun while the line was down, so it was asked again');
+      this.send('thinking', delegationId, SAY_IT_AGAIN);
+      return;
+    }
 
     const question = this.question();
     if (question === '') {
@@ -574,6 +601,15 @@ export class VoiceDelegation {
    */
   reattached(gapMs: number): void {
     if (gapMs <= LIVE_REPLAY_MS) return;
+    // **And what was heard before the drop is no longer a request.** The
+    // person may have taken it back, changed it or finished it in the hole,
+    // and a delegation the replay brings back would otherwise be answered
+    // from the half of the conversation the hub happened to keep. So it goes,
+    // and the next delegation is asked again rather than carried out — unless
+    // a pause the hub saw both sides of says where a whole request began
+    // (`hear`).
+    this.heard = [];
+    this.unsure = true;
     this.send('thinking', null, LINK_WAS_DOWN);
   }
 
@@ -653,6 +689,14 @@ const LINK_WAS_DOWN =
   'The connection between this conversation and the home dropped for a few seconds and is back. ' +
   'A request made in that time may not have reached the home. If the person asked for something ' +
   'and has had no answer, tell them briefly it may not have gone through and ask them to say it again.';
+
+/**
+ * What a delegation that may have begun while the line was down is answered
+ * with, in place of carrying it out.
+ */
+const SAY_IT_AGAIN =
+  'Part of what the person said did not reach the home while the connection was down, so nothing was done. ' +
+  'Ask them, briefly, to say the whole request again.';
 
 /** One append as it was asked for, before it was cut to fit. */
 interface SentAppend {

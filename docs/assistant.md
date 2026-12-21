@@ -852,7 +852,14 @@ and a refusal is not retried twice. An answer that lands while the line is
 down waits for it (up to sixteen frames) rather than being dropped. A drop
 longer than the replay window may have lost a request for good, so the session
 is told quietly (`thinking` on no delegation) that one may not have gone
-through, for the model to ask again if it is still waiting. Three things end it
+through, for the model to ask again if it is still waiting. **And what was
+heard before such a drop stops being a request**: the person may have taken it
+back in the hole ("turn the heater on", then, unheard, "actually, leave it
+off"), and a request that began in the hole reaches the hub as its last three
+seconds only ("the heater on"). So the pre-drop transcript is let go and the
+next delegation is answered with *ask them to say it again* rather than carried
+out — unless the hub has itself seen a pause on both sides of the new request,
+which is what says where a whole one began. Three things end it
 for good, and only then is the line settled: `close()` (the session said
 `session.closed`, the conversation moved on, the hour's ceiling), a refused
 attach that will not change (a 4xx other than 408 and 429 — the session is

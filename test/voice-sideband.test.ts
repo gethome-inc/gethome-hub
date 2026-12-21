@@ -434,10 +434,63 @@ describe('a reattach', () => {
     expect(h.asked[0]?.question).toBe('and the hall one too');
   });
 
-  it('says nothing after a drop the replay covers', () => {
+  it('says nothing after a drop the replay covers, and carries on as before', async () => {
     const h = harness();
+    h.read(heard('turn the kitchen light off', 1_000, 2_000));
     h.reattached(LIVE_REPLAY_MS - 500);
     expect(h.sent).toEqual([]);
+    // Nothing can have been missed, so what was heard before is still the request.
+    h.read(delegated('item_1', 2_100));
+    await vi.waitFor(() => expect(h.asked).toHaveLength(1));
+    expect(h.asked[0]?.question).toBe('turn the kitchen light off');
+  });
+
+  /**
+   * **What was heard before a longer drop is not a request any more.** The
+   * person may have taken it back in the hole: "turn the heater on", then —
+   * unheard — "actually, leave it off", then a delegation the replay brings
+   * back. Answering that from the half of the conversation the hub kept would
+   * switch the heater on. It is asked again instead.
+   */
+  it('does not carry out what was heard before a longer drop', async () => {
+    const h = harness();
+    h.read(heard('turn the heater on', 1_000, 2_000));
+    h.reattached(LIVE_REPLAY_MS + 5_000);
+    h.read(delegated('item_1', 9_000));
+    await vi.waitFor(() => expect(h.sent).toHaveLength(2));
+    expect(h.asked).toEqual([]);
+    expect(h.sent[1]).toMatchObject({ type: 'session.thinking.append', delegation_id: 'item_1' });
+    expect(String(h.sent[1]?.['content'])).toContain('say the whole request again');
+
+    // Said again, it is carried out — and only what was said again.
+    h.read(heard('leave the heater off', 12_000, 13_000));
+    h.read(delegated('item_2', 13_100));
+    await vi.waitFor(() => expect(h.asked).toHaveLength(1));
+    expect(h.asked[0]?.question).toBe('leave the heater off');
+  });
+
+  /** The replay brings back the tail of a request that began in the hole. */
+  it('does not carry out the tail of a request that began while the line was down', async () => {
+    const h = harness();
+    h.reattached(LIVE_REPLAY_MS + 5_000);
+    h.read(heard('the heater on', 8_000, 8_500));
+    h.read(delegated('item_1', 8_600));
+    await vi.waitFor(() => expect(h.sent).toHaveLength(2));
+    expect(h.asked).toEqual([]);
+  });
+
+  /**
+   * A pause seen on both sides says where a whole request begins, so a request
+   * spoken after one is carried out without anybody being asked to repeat it.
+   */
+  it('carries out a request that began after a pause the hub saw both sides of', async () => {
+    const h = harness();
+    h.reattached(LIVE_REPLAY_MS + 5_000);
+    h.read(heard('so anyway', 8_000, 8_300));
+    h.read(heard('turn the hall light on', 11_000, 12_000));
+    h.read(delegated('item_1', 12_100));
+    await vi.waitFor(() => expect(h.asked).toHaveLength(1));
+    expect(h.asked[0]?.question).toBe('turn the hall light on');
   });
 
   /**
