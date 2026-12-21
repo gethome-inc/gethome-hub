@@ -264,16 +264,21 @@ releasing, and the owner says when.
 
 Codex reviewing the same pull request does not replace this. It looks once, when
 the pull request opens, and again only when asked, so a fix pushed after that is
-code nobody has read. Dependabot's own pull requests are not ours: CI is what
-gates those.
+code nobody has read. Dependabot's own pull requests are not ours and don't need
+this review.
 
 1. **Once the pull request is open, have that agent review the whole diff
-   against its base branch.** Use a fresh subagent, never a fork of the session
-   that wrote the code. Give it the diff, the goal and the rules the change has
-   to keep (*Shipped* above, and the `CLAUDE.md` of each directory it touches),
-   not your own conclusions.
-2. **Wait for CI and for Codex to finish, then read everything written there**,
-   with `gh api --paginate` (without it only the first 30 items come back):
+   against its base branch.** Open it for review, not as a draft, because Codex
+   skips drafts. Use a fresh subagent, never a fork of the session that wrote the
+   code. Give it the diff, the goal and the rules the change has to keep
+   (*Shipped* above, and the `CLAUDE.md` of each directory it touches), not your
+   own conclusions.
+2. **Wait for CI and for Codex to finish.** Codex's summary comment says when it
+   has, usually within ten minutes. Sometimes it never starts, or says it is
+   running for ever: after 30 minutes ask once with `@codex review`, and if
+   another 30 bring nothing, go on and say so in step 7.
+   **Then read everything written there**, with `gh api --paginate` (without it
+   only the first 30 items come back):
    `repos/gethome-inc/gethome-hub/pulls/<n>/comments` (inline),
    `repos/gethome-inc/gethome-hub/pulls/<n>/reviews` (summaries) and
    `repos/gethome-inc/gethome-hub/issues/<n>/comments` (the conversation).
@@ -282,18 +287,25 @@ gates those.
    wrong about another.
 4. **Fix what is real**, with a test where one fits, and push once `typecheck`
    and `test` are green. A real problem that was there before the change is fixed
-   too: here if it is small, in a pull request of its own if it is not.
+   too: here if it is small, in a pull request of its own if it is not. A security
+   hole that `main` already ships goes to the owner first, in the session, before
+   anything public mentions it.
 5. **Answer each thread and resolve it**: which commit fixes it and how that was
-   checked, or why nothing changed. Resolving is GraphQL's `resolveReviewThread`,
+   checked, or why nothing changed. A finding that moved to a pull request of its
+   own, Codex's included, is answered with a link to that one and resolved.
+   Resolving is GraphQL's `resolveReviewThread`,
    with the thread ids from
    `pullRequest { reviewThreads(first: 100) { nodes { id isResolved comments(first: 1) { nodes { databaseId } } } } }`.
    *Codex's review comments* below has the rest of the rule for Codex's.
 6. **Have an agent that did not write the fixes review them once**, since they
    can bring problems of their own. Fix what is real there too, but don't ask for
-   a third review.
-7. **After the last push, wait for CI and read new comments again.** Only then
-   say the pull request is ready, with what the reviews found, what is still open
-   and why, which fixes nobody reviewed, and what was not tried on hardware.
+   a third review. The `@codex review` that a top-level finding of Codex's needs
+   is not one.
+7. **After the last push, wait for CI again**, and for Codex if you asked it
+   again, with the same limit as in step 2, **and read new comments.** Only then
+   tell the owner, in the session, that the pull request is ready: what the
+   reviews found, what is still open and why, which fixes nobody reviewed, and
+   what was not tried on hardware.
 
 ## After a pull request merges, its branch is deleted
 
@@ -309,17 +321,22 @@ left standing keeps its bundle for ever: an installable build of something
 - Only a branch whose pull request GitHub reports as merged (`merged: true` on
   `pulls/<n>`). Being closed is not the same thing, and a squash merge leaves
   the branch's own commits out of `main`, so comparing commits proves nothing.
-- Only while the branch still ends at the commit that was merged, which is
-  `headRefOid` in `gh pr view <n> --json state,headRefOid`. Anything pushed since
+- Only while the branch still ends at the commit that was merged. That commit is
+  `headRefOid` in `gh pr view <n> --json state,headRefOid`; compare it with
+  `gh api repos/gethome-inc/gethome-hub/git/ref/heads/<branch> --jq .object.sha`,
+  never with a local `origin/<branch>`, which may be stale. Anything pushed since
   is in no pull request: keep the branch and say so.
 - Never `main`, and never a branch whose pull request is still open. If another
   open pull request is based on the branch (`gh pr list --base <branch>`), point
   that one at the merged one's base first, with `gh pr edit <n> --base <base>`.
 - Further work on the same feature starts a fresh branch from `main`, rather
   than continuing the merged one.
-- The local branch and the worktree it used go too, with `git branch -d` and
-  `git worktree remove`. Never force either: they refuse when something would be
-  lost.
+- The worktree it used and the local branch go too, in that order and from
+  another checkout: `git worktree remove <path>`, then `git branch -d <branch>`.
+  Never force either. `worktree remove` deletes ignored files without a word, and
+  `data/` is the whole database of a hub somebody ran there, so look first, with
+  `git status --ignored`. `-d` can refuse a branch that is safely merged, when
+  another branch is checked out: leave that one and say so.
 
 ## Architecture: the boundaries that matter
 
