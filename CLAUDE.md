@@ -254,13 +254,18 @@ Green `typecheck` + `test` is the bar for every change. The e2e suites
 adaptation) are the proof it all works — run them for any
 adapter/registry/API change.
 
-## Every pull request gets an independent review before it is ready
+## Every change starts from `main`, and its pull request is independently reviewed
+
+**Every change is a new branch from `main` and a pull request into `main`**,
+never from another feature branch and never into one. Fetch first and branch
+from `origin/main`, because a local `main` can be weeks old. What only fixes or
+finishes a pull request that is still open is a commit on that one's own branch.
+Never push to `main`, and never merge on your own: merging is releasing, and the
+owner says when.
 
 **Every pull request we open is reviewed by an agent that did not write it**,
-whichever branch it targets and however small it is. It is not ready, and is not
-reported as ready to merge, until that review is done and every comment on it is
-handled. Never push to `main`, and never merge on your own: merging is
-releasing, and the owner says when.
+however small it is. It is not ready, and is not reported as ready to merge,
+until that review is done and every comment on it is handled.
 
 Codex reviewing the same pull request does not replace this. It looks once, when
 the pull request opens, and again only when asked, so a fix pushed after that is
@@ -268,7 +273,7 @@ code nobody has read. Dependabot's own pull requests are not ours: CI is what
 gates those.
 
 1. **Once the pull request is open, have that agent review the whole diff
-   against its base branch.** Use a fresh subagent, never a fork of the session
+   against `main`.** Use a fresh subagent, never a fork of the session
    that wrote the code. Give it the diff, the goal and the rules the change has
    to keep (*Shipped* above, and the `CLAUDE.md` of each directory it touches),
    not your own conclusions.
@@ -314,7 +319,7 @@ left standing keeps its bundle for ever: an installable build of something
   is in no pull request: keep the branch and say so.
 - Never `main`, and never a branch whose pull request is still open. If another
   open pull request is based on the branch (`gh pr list --base <branch>`), point
-  that one at the merged one's base first, with `gh pr edit <n> --base <base>`.
+  that one at `main` first, with `gh pr edit <n> --base main`.
 - Further work on the same feature starts a fresh branch from `main`, rather
   than continuing the merged one.
 - The local branch and the worktree it used go too, with `git branch -d` and
