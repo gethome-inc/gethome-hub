@@ -501,7 +501,7 @@ describe.skipIf(!handle)('roles and permissions', () => {
         'POST',
         '/api/v1/automations/chat/44444444-4444-4444-a444-444444444444/retry',
         'automation.manage',
-        { model: 'claude-opus-5-5' } as object,
+        { model: 'claude-opus-5-6' } as object,
       ],
       ['POST', '/api/v1/automations/templates/away', 'automation.manage', {} as object],
       // **The assistant is `hub.ai` alone**, not `automation.manage`: asking
@@ -534,7 +534,7 @@ describe.skipIf(!handle)('roles and permissions', () => {
         'POST',
         '/api/v1/assistant/chat/44444444-4444-4444-a444-444444444444/retry',
         'hub.ai',
-        { model: 'claude-opus-5-5' } as object,
+        { model: 'claude-opus-5-6' } as object,
       ],
       // **Talking out loud is the same conversation by another route**, so it
       // takes the same key and nothing more — and there is now exactly one

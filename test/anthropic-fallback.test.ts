@@ -95,8 +95,8 @@ describe('a reply nothing fell back on', () => {
   it('costs exactly what it always cost', () => {
     const spent = usage({ cache_read_input_tokens: 4_000, server_tool_use: { web_search_requests: 2 } });
     expect(fellBack(spent)).toBe(false);
-    expect(replyCostUsd('claude-opus-5-5', spent)).toBe(
-      estimateCostUsd('claude-opus-5-5', {
+    expect(replyCostUsd('claude-opus-5-6', spent)).toBe(
+      estimateCostUsd('claude-opus-5-6', {
         input_tokens: 1_000,
         output_tokens: 200,
         cache_read_input_tokens: 4_000,
@@ -106,9 +106,9 @@ describe('a reply nothing fell back on', () => {
     );
     // One ordinary attempt listed is still no hand-over.
     expect(
-      replyCostUsd('claude-opus-5-5', usage({ iterations: [iteration('message', 'claude-opus-5-5', 1_000, 200)] })),
-    ).toBe(estimateCostUsd('claude-opus-5-5', { input_tokens: 1_000, output_tokens: 200 }));
-    expect(replyCostUsd('claude-opus-5-5', undefined)).toBe(0);
+      replyCostUsd('claude-opus-5-6', usage({ iterations: [iteration('message', 'claude-opus-5-6', 1_000, 200)] })),
+    ).toBe(estimateCostUsd('claude-opus-5-6', { input_tokens: 1_000, output_tokens: 200 }));
+    expect(replyCostUsd('claude-opus-5-6', undefined)).toBe(0);
   });
 });
 
@@ -124,7 +124,7 @@ describe('a reply another Claude finished', () => {
     { type: 'text', text: 'The front door lock is' },
     { type: 'tool_use', id: 'toolu_declined', name: 'control_device', input: { deviceId: 'door' } },
     { type: 'something_new', detail: 'a block this build has never met' },
-    handOver('claude-opus-5-5', 'claude-opus-4-8'),
+    handOver('claude-opus-5-6', 'claude-opus-4-8'),
     { type: 'thinking', thinking: 'Carrying on.', signature: 'sig-b' },
     { type: 'text', text: ' locked, so nothing needs doing.' },
     { type: 'tool_use', id: 'toolu_answering', name: 'get_device', input: { deviceId: 'door' } },
@@ -154,7 +154,7 @@ describe('a reply another Claude finished', () => {
   });
 
   it('names who handed over to whom, in the hub’s own words for them', () => {
-    expect(handOvers(content)).toEqual([{ from: 'Opus 5.5', to: 'Opus 4.8' }]);
+    expect(handOvers(content)).toEqual([{ from: 'Opus 5.6', to: 'Opus 4.8' }]);
   });
 
   it('sends back the code execution a search ran in, and nothing a call left unfinished', () => {
@@ -180,7 +180,7 @@ describe('a reply another Claude finished', () => {
       },
       { type: 'web_search_tool_result', tool_use_id: 'srv_orphan', content: [] },
       { type: 'text', text: 'Checking' },
-      handOver('claude-opus-5-5', 'claude-opus-4-8'),
+      handOver('claude-opus-5-6', 'claude-opus-4-8'),
       { type: 'text', text: ' it is locked.' },
     );
     expect(echoed(content)).toEqual([
@@ -194,6 +194,32 @@ describe('a reply another Claude finished', () => {
       content[9],
       content[10],
     ]);
+  });
+
+  /**
+   * A model that calls a hosted tool beside one of ours is stopped for ours
+   * first, so the hosted tool's result opens the reply after. Its call is
+   * already on the history, and dropping the result here would leave that call
+   * unanswered in every request the conversation makes from then on.
+   */
+  it('keeps the answer to a server call the reply before it made', () => {
+    const content = blocks(
+      { type: 'web_search_tool_result', tool_use_id: 'srv_earlier', content: [] },
+      {
+        type: 'server_tool_use',
+        id: 'srv_nested',
+        name: 'web_search',
+        input: { query: 'lock' },
+        caller: { type: 'code_execution_20260120', tool_id: 'srv_earlier_code' },
+      },
+      { type: 'web_search_tool_result', tool_use_id: 'srv_nested', content: [] },
+      { type: 'code_execution_tool_result', tool_use_id: 'srv_earlier_code', content: { type: 'code_execution_result' } },
+      { type: 'thinking', thinking: 'Weighing the lock.', signature: 'sig-a' },
+      { type: 'server_tool_use', id: 'srv_alone', name: 'web_search', input: { query: 'alarm' } },
+      handOver('claude-opus-5-6', 'claude-opus-4-8'),
+      { type: 'text', text: 'It is locked.' },
+    );
+    expect(echoed(content)).toEqual([content[0], content[1], content[2], content[3], content[6], content[7]]);
   });
 
   it('keeps an earlier hand-over in place and cuts at the last one', () => {
@@ -219,15 +245,15 @@ describe('a reply another Claude finished', () => {
       output_tokens: 300,
       server_tool_use: { web_search_requests: 1 },
       iterations: [
-        iteration('message', 'claude-opus-5-5', 1_000, 40),
+        iteration('message', 'claude-opus-5-6', 1_000, 40),
         iteration('fallback_message', 'claude-opus-4-8', 1_100, 300),
       ],
     });
     expect(fellBack(spent)).toBe(true);
-    expect(replyCostUsd('claude-opus-5-5', spent)).toBeCloseTo(
-      estimateCostUsd('claude-opus-5-5', { input_tokens: 1_000, output_tokens: 40 }) +
+    expect(replyCostUsd('claude-opus-5-6', spent)).toBeCloseTo(
+      estimateCostUsd('claude-opus-5-6', { input_tokens: 1_000, output_tokens: 40 }) +
         estimateCostUsd('claude-opus-4-8', { input_tokens: 1_100, output_tokens: 300 }) +
-        estimateCostUsd('claude-opus-5-5', { webSearchRequests: 1 }),
+        estimateCostUsd('claude-opus-5-6', { webSearchRequests: 1 }),
       12,
     );
   });
@@ -264,7 +290,7 @@ describe('a hub that outlives the beta', () => {
 
   it('sends the request again without the field, and stops sending it', async () => {
     const sent: object[] = [];
-    const answer = await withFallbacks('claude-opus-5-5', async (fields) => {
+    const answer = await withFallbacks('claude-opus-5-6', async (fields) => {
       sent.push(fields);
       if ('fallbacks' in fields) {
         throw refused('Unexpected value(s) `server-side-fallback-2026-07-01` for the `anthropic-beta` header.');
@@ -275,9 +301,9 @@ describe('a hub that outlives the beta', () => {
     expect(sent).toEqual([{ betas: [FALLBACK_BETA], fallbacks: 'default' }, {}]);
 
     // The next request goes without it from the start.
-    expect(fallbackFields('claude-opus-5-5')).toEqual({});
+    expect(fallbackFields('claude-opus-5-6')).toEqual({});
     const next: object[] = [];
-    await withFallbacks('claude-opus-5-5', async (fields) => {
+    await withFallbacks('claude-opus-5-6', async (fields) => {
       next.push(fields);
       return 'answered';
     });
@@ -286,7 +312,7 @@ describe('a hub that outlives the beta', () => {
 
   it('reads a parameter the API no longer takes the same way', async () => {
     let calls = 0;
-    await withFallbacks('claude-sonnet-5-5', async (fields) => {
+    await withFallbacks('claude-sonnet-5-6', async (fields) => {
       calls += 1;
       if ('fallbacks' in fields) throw refused('fallbacks: Extra inputs are not permitted');
       return 'answered';
@@ -301,13 +327,13 @@ describe('a hub that outlives the beta', () => {
     const block = refused('messages.3.content.1: unexpected `fallback` block for this request');
     let calls = 0;
     await expect(
-      withFallbacks('claude-opus-5-5', async () => {
+      withFallbacks('claude-opus-5-6', async () => {
         calls += 1;
         throw block;
       }),
     ).rejects.toBe(block);
     expect(calls).toBe(1);
-    expect(fallbackFields('claude-opus-5-5')).toEqual({ betas: [FALLBACK_BETA], fallbacks: 'default' });
+    expect(fallbackFields('claude-opus-5-6')).toEqual({ betas: [FALLBACK_BETA], fallbacks: 'default' });
   });
 
   it('switches it off only once the request without it was answered, and says so once', async () => {
@@ -319,7 +345,7 @@ describe('a hub that outlives the beta', () => {
     const other = Object.assign(new Error('529 overloaded'), { status: 529 });
     await expect(
       withFallbacks(
-        'claude-opus-5-5',
+        'claude-opus-5-6',
         async (fields) => {
           if ('fallbacks' in fields) throw retired;
           throw other;
@@ -327,13 +353,13 @@ describe('a hub that outlives the beta', () => {
         log,
       ),
     ).rejects.toBe(other);
-    expect(fallbackFields('claude-opus-5-5')).toEqual({ betas: [FALLBACK_BETA], fallbacks: 'default' });
+    expect(fallbackFields('claude-opus-5-6')).toEqual({ betas: [FALLBACK_BETA], fallbacks: 'default' });
     expect(warned).toHaveLength(0);
 
     // Answered without it: off, and the log hears it — once.
     for (let index = 0; index < 2; index += 1) {
       await withFallbacks(
-        'claude-opus-5-5',
+        'claude-opus-5-6',
         async (fields) => {
           if ('fallbacks' in fields) throw retired;
           return 'answered';
@@ -341,7 +367,7 @@ describe('a hub that outlives the beta', () => {
         log,
       );
     }
-    expect(fallbackFields('claude-opus-5-5')).toEqual({});
+    expect(fallbackFields('claude-opus-5-6')).toEqual({});
     expect(warned).toHaveLength(1);
   });
 
@@ -349,7 +375,7 @@ describe('a hub that outlives the beta', () => {
     const other = refused('messages: roles must alternate');
     let calls = 0;
     await expect(
-      withFallbacks('claude-opus-5-5', async () => {
+      withFallbacks('claude-opus-5-6', async () => {
         calls += 1;
         throw other;
       }),
@@ -357,7 +383,7 @@ describe('a hub that outlives the beta', () => {
     expect(calls).toBe(1);
     // A busy API is not a refused field either.
     const busy = Object.assign(new Error('529 overloaded fallback'), { status: 529 });
-    await expect(withFallbacks('claude-opus-5-5', async () => Promise.reject(busy))).rejects.toBe(busy);
-    expect(fallbackFields('claude-opus-5-5')).toEqual({ betas: [FALLBACK_BETA], fallbacks: 'default' });
+    await expect(withFallbacks('claude-opus-5-6', async () => Promise.reject(busy))).rejects.toBe(busy);
+    expect(fallbackFields('claude-opus-5-6')).toEqual({ betas: [FALLBACK_BETA], fallbacks: 'default' });
   });
 });

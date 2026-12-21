@@ -518,7 +518,7 @@ describe('naming a conversation', () => {
     const reply = await assistant.start({
       memberId,
       message: 'can the porch light come on at sunset?',
-      turn: { model: 'claude-sonnet-5-5' },
+      turn: { model: 'claude-sonnet-5-6' },
     });
     await assistant.idle();
     await assistant.names();
@@ -539,7 +539,7 @@ describe('naming a conversation', () => {
     expect(own).toMatchObject({
       role: 'user',
       text: 'can the porch light come on at sunset?',
-      data: { model: 'claude-sonnet-5-5', chatTitle: 'Porch light at sunset' },
+      data: { model: 'claude-sonnet-5-6', chatTitle: 'Porch light at sunset' },
     });
   });
 
@@ -717,7 +717,7 @@ describe('naming a conversation', () => {
     const rows = await handle!.db.select().from(aiRunsTable).where(eq(aiRunsTable.sessionId, reply.sessionId));
     expect(rows).toHaveLength(1);
     expect(rows[0]!.costUsd).toBeCloseTo(0.04 + 0.0002, 10);
-    expect(rows[0]!.modelId).toBe('claude-opus-5-5');
+    expect(rows[0]!.modelId).toBe('claude-opus-5-6');
     await assistant.close(reply.sessionId);
     expect(
       await handle!.db.select().from(aiRunsTable).where(eq(aiRunsTable.sessionId, reply.sessionId)),

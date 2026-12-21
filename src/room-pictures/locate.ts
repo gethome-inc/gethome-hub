@@ -19,7 +19,7 @@ import { locatePrompt, type PictureDevice } from './prompts.js';
  * placed is never read over.
  *
  * It runs on each vendor's middle rung (`LOCATOR_MODELS`: GPT-6.1 Terra,
- * Sonnet 5.5) on the home's own key — OpenAI's first, the vendor that drew the
+ * Sonnet 5.6) on the home's own key — OpenAI's first, the vendor that drew the
  * picture, and Anthropic's only when that fails (`store.ts`'s `homeLocator` and
  * `readMarkers`) — and never on recognition's own model, which is strong-only
  * for a mapping's sake. One request per reader: OpenAI's over plain `fetch`,
@@ -35,8 +35,8 @@ const TIMEOUT_MS = 2 * 60 * 1000;
 const MAX_OUTPUT_TOKENS = 8_000;
 /**
  * How hard the model looks, the same word on both vendors. Said rather than
- * left to each model's default, which is not the same everywhere — Sonnet 5.5
- * defaults higher than GPT-6.1 Terra — and a reading has an
+ * left to each model's default, which moves between releases — Sonnet 5.5
+ * defaulted to `high` and Sonnet 5.6 to `medium` — and a reading has an
  * eight-thousand-token reply and a two-minute deadline to fit its thinking
  * into.
  */

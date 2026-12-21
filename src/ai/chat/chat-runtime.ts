@@ -1735,7 +1735,8 @@ export abstract class ChatRuntime<Turn extends { kind: string }> {
      * rows — or the one this message asks for. Without this a chat somebody
      * had moved to Sonnet came back on the home's default after every restart
      * and idle sweep, which is most of the time a conversation is reopened,
-     * with nothing on screen to say it had changed.
+     * with nothing on screen to say it had changed. One retired since runs as
+     * its successor (`requestedAgentModel`), so an update keeps the tier too.
      */
     const chosen = model ?? modelFromRows(rows);
     const recalled = rows.slice(-RECAP_MAX_ROWS);
@@ -2636,10 +2637,9 @@ export abstract class ChatRuntime<Turn extends { kind: string }> {
    * Let a photo go, once the round it was sent for is over.
    *
    * **The provider history is the one place a photo outlives its round**, and
-   * it is the one place this hub cannot edit: Fable 5.2 binds each thinking
-   * block to everything ahead of it — on every key, where Fable 5.1, Opus 5.5
-   * and Sonnet 5.5 check only keys opened from 31 August 2026 — so a
-   * conversation may only ever be appended to — cutting an image block out of the middle of one is a
+   * it is the one place this hub cannot edit: Fable 5.2, Opus 5.6 and Sonnet
+   * 5.6 bind each thinking block to everything ahead of it and check it on
+   * every key, so a conversation may only ever be appended to — cutting an image block out of the middle of one is a
    * conversation the API refuses. Left there, every photo somebody sent would
    * sit in memory for the session's two-hour life and be re-sent, and paid
    * for, on every round after it, on a board with thirty megabytes to spare.

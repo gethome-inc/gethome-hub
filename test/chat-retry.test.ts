@@ -260,7 +260,7 @@ describe('a round that could not be answered', () => {
       expect(rows[1]!.text).toBe('GPT-6.2 Sol couldn’t answer: this home’s OpenAI account is out of credit.');
       expect(rows[1]!.data).toMatchObject({
         failure: { provider: 'openai', model: 'gpt-6.2-sol', kind: 'billing' },
-        switchTo: { model: 'claude-opus-5-5', label: 'Opus 5.5', provider: 'anthropic' },
+        switchTo: { model: 'claude-opus-5-6', label: 'Opus 5.6', provider: 'anthropic' },
       });
       // Credit is not something asking the same model again would fix.
       expect((rows[1]!.data!['failure'] as { transient?: boolean }).transient).toBeUndefined();
@@ -268,7 +268,7 @@ describe('a round that could not be answered', () => {
 
     it(`answers the ${surface}’s message again on the model offered, without a second message`, async () => {
       const sessionId = await failedOnOpenAi(surface);
-      const retried = await post(`/api/v1/${surface}/chat/${sessionId}/retry`, { model: 'claude-opus-5-5' });
+      const retried = await post(`/api/v1/${surface}/chat/${sessionId}/retry`, { model: 'claude-opus-5-6' });
       expect(retried.statusCode).toBe(202);
       expect(retried.json()).toEqual({ sessionId, retrying: true });
       await idle();
@@ -277,17 +277,17 @@ describe('a round that could not be answered', () => {
       expect(rows.map((row) => [row.role, row.text])).toEqual([
         ['user', 'switch the hall light on'],
         ['note', 'GPT-6.2 Sol couldn’t answer: this home’s OpenAI account is out of credit.'],
-        ['agent', 'claude-opus-5-5 answered.'],
+        ['agent', 'claude-opus-5-6 answered.'],
       ]);
       // The note says where the conversation went, and a phone showing it
       // was told it changed.
-      expect(rows[1]!.data).toMatchObject({ retried: { model: 'claude-opus-5-5' } });
+      expect(rows[1]!.data).toMatchObject({ retried: { model: 'claude-opus-5-6' } });
       expect(frames).toContainEqual(expect.objectContaining({ sessionId, phase: 'amend', text: 'retry' }));
 
       // The model asked again was told it was being asked again, and was
       // asked the message itself.
       const last = asked.at(-1)!;
-      expect(last.model).toBe('claude-opus-5-5');
+      expect(last.model).toBe('claude-opus-5-6');
       expect(last.text).toContain('the model it went to could not answer it');
       expect(last.text.endsWith('switch the hall light on')).toBe(true);
       // Told in words of its own, never by reading the note back as history.
@@ -306,22 +306,22 @@ describe('a round that could not be answered', () => {
       text: 'GPT-6.1 Terra couldn’t answer: this home’s OpenAI account is out of credit.',
       data: {
         failure: { provider: 'openai', model: 'gpt-6.1-terra', kind: 'billing' },
-        switchTo: { model: 'claude-sonnet-5-5', label: 'Sonnet 5.5', provider: 'anthropic' },
+        switchTo: { model: 'claude-sonnet-5-6', label: 'Sonnet 5.6', provider: 'anthropic' },
       },
     });
 
-    const retried = await post(`/api/v1/assistant/chat/${sessionId}/retry`, { model: 'claude-sonnet-5-5' });
+    const retried = await post(`/api/v1/assistant/chat/${sessionId}/retry`, { model: 'claude-sonnet-5-6' });
     expect(retried.statusCode).toBe(202);
     await idle();
     expect((await read('assistant', sessionId)).at(-1)).toMatchObject({
       role: 'agent',
-      text: 'claude-sonnet-5-5 answered.',
+      text: 'claude-sonnet-5-6 answered.',
     });
   });
 
   it('carries on on the model it was answered on, after the hub has forgotten the conversation', async () => {
     const sessionId = await failedOnOpenAi('assistant');
-    await post(`/api/v1/assistant/chat/${sessionId}/retry`, { model: 'claude-opus-5-5' });
+    await post(`/api/v1/assistant/chat/${sessionId}/retry`, { model: 'claude-opus-5-6' });
     await idle();
     // Forgotten, as a restart or the idle sweep forgets it.
     await app.inject({ method: 'DELETE', url: `/api/v1/assistant/chat/${sessionId}`, headers: auth(token) });
@@ -329,7 +329,7 @@ describe('a round that could not be answered', () => {
     const next = await post(`/api/v1/assistant/chat/${sessionId}/messages`, { message: 'and the kitchen?' });
     expect(next.statusCode).toBe(200);
     await idle();
-    expect(asked.at(-1)?.model).toBe('claude-opus-5-5');
+    expect(asked.at(-1)?.model).toBe('claude-opus-5-6');
   });
 
   it('never runs the same message twice', async () => {
@@ -338,10 +338,10 @@ describe('a round that could not be answered', () => {
     gate = new Promise((resolve) => {
       open = resolve;
     });
-    const first = await post(`/api/v1/assistant/chat/${sessionId}/retry`, { model: 'claude-opus-5-5' });
+    const first = await post(`/api/v1/assistant/chat/${sessionId}/retry`, { model: 'claude-opus-5-6' });
     expect(first.statusCode).toBe(202);
     // Pressed again — or from another phone — while the first is answering.
-    const second = await post(`/api/v1/assistant/chat/${sessionId}/retry`, { model: 'claude-opus-5-5' });
+    const second = await post(`/api/v1/assistant/chat/${sessionId}/retry`, { model: 'claude-opus-5-6' });
     expect(second.statusCode).toBe(409);
     expect(second.json()).toMatchObject({ error: 'nothing_to_retry' });
     gate = null;
@@ -349,10 +349,10 @@ describe('a round that could not be answered', () => {
     await idle();
 
     // And once it has been answered, the failure is history.
-    const third = await post(`/api/v1/assistant/chat/${sessionId}/retry`, { model: 'claude-opus-5-5' });
+    const third = await post(`/api/v1/assistant/chat/${sessionId}/retry`, { model: 'claude-opus-5-6' });
     expect(third.statusCode).toBe(409);
     expect(third.json()).toMatchObject({ error: 'nothing_to_retry' });
-    expect(asked.filter((entry) => entry.model === 'claude-opus-5-5')).toHaveLength(1);
+    expect(asked.filter((entry) => entry.model === 'claude-opus-5-6')).toHaveLength(1);
   });
 
   it('never answers an old failure in the middle of a newer exchange', async () => {
@@ -360,18 +360,18 @@ describe('a round that could not be answered', () => {
     failures.clear();
     await post(`/api/v1/assistant/chat/${sessionId}/messages`, { message: 'never mind, what time is it?' });
     await idle();
-    const response = await post(`/api/v1/assistant/chat/${sessionId}/retry`, { model: 'claude-opus-5-5' });
+    const response = await post(`/api/v1/assistant/chat/${sessionId}/retry`, { model: 'claude-opus-5-6' });
     expect(response.statusCode).toBe(409);
     expect(response.json()).toMatchObject({ error: 'nothing_to_retry' });
   });
 
   it('is only ever asked by the person whose conversation it is', async () => {
     const sessionId = await failedOnOpenAi('assistant');
-    const theirs = await post(`/api/v1/assistant/chat/${sessionId}/retry`, { model: 'claude-opus-5-5' }, otherToken);
+    const theirs = await post(`/api/v1/assistant/chat/${sessionId}/retry`, { model: 'claude-opus-5-6' }, otherToken);
     expect(theirs.statusCode).toBe(409);
     expect(theirs.json()).toMatchObject({ error: 'not_your_conversation' });
 
-    const gone = await post(`/api/v1/assistant/chat/${randomUUID()}/retry`, { model: 'claude-opus-5-5' });
+    const gone = await post(`/api/v1/assistant/chat/${randomUUID()}/retry`, { model: 'claude-opus-5-6' });
     expect(gone.statusCode).toBe(410);
     expect(gone.json()).toMatchObject({ error: 'conversation_ended' });
   });
@@ -399,16 +399,16 @@ describe('a round that could not be answered', () => {
       text: 'The model declined to answer that.',
       data: {
         failure: { provider: 'openai', model: 'gpt-6.2-sol', kind: 'refused' },
-        switchTo: { model: 'claude-opus-5-5' },
+        switchTo: { model: 'claude-opus-5-6' },
       },
     });
 
     // Asked again, the message goes after all — so the model is not also told
     // that it was left out.
-    await post(`/api/v1/assistant/chat/${sessionId}/retry`, { model: 'claude-opus-5-5' });
+    await post(`/api/v1/assistant/chat/${sessionId}/retry`, { model: 'claude-opus-5-6' });
     await idle();
     const told = asked.at(-1)!;
-    expect(told.model).toBe('claude-opus-5-5');
+    expect(told.model).toBe('claude-opus-5-6');
     expect(told.text).not.toContain('left out of this record');
     expect(told.text).toContain('the model it went to could not answer it');
     expect(told.text.endsWith('is my front door secure?')).toBe(true);
@@ -486,7 +486,7 @@ describe('a round that could not be answered', () => {
     });
     await idle();
     const { sessionId } = started.json() as { sessionId: string };
-    await post(`/api/v1/assistant/chat/${sessionId}/retry`, { model: 'claude-opus-5-5' });
+    await post(`/api/v1/assistant/chat/${sessionId}/retry`, { model: 'claude-opus-5-6' });
     await idle();
 
     const told = asked.at(-1)!.text;
@@ -502,21 +502,21 @@ describe('a round that could not be answered', () => {
   it('says in the round’s working when another Claude answered, once a turn', async () => {
     // Two rounds of one turn answered by the model that took over: the
     // working says so once, as a step an app keeps with the answer.
-    handOvers.set('claude-opus-5-5', [
-      ['Opus 5.5', 'Opus 4.8', false],
-      ['Opus 5.5', 'Opus 4.8', true],
+    handOvers.set('claude-opus-5-6', [
+      ['Opus 5.6', 'Opus 4.8', false],
+      ['Opus 5.6', 'Opus 4.8', true],
     ]);
     const started = await post('/api/v1/assistant/chat', { message: 'is the front door locked?' });
     await idle();
     const { sessionId } = started.json() as { sessionId: string };
     const answer = (await read('assistant', sessionId)).at(-1)!;
-    expect(answer).toMatchObject({ role: 'agent', text: 'claude-opus-5-5 answered.' });
+    expect(answer).toMatchObject({ role: 'agent', text: 'claude-opus-5-6 answered.' });
     const steps = (answer.data?.['steps'] ?? []) as { text: string; kind: string; detail?: string }[];
     expect(steps.filter((step) => step.kind === 'handover')).toEqual([
       {
         text: 'Answered by Opus 4.8',
         kind: 'handover',
-        detail: 'Opus 5.5 declined this, so Anthropic passed it to Opus 4.8.',
+        detail: 'Opus 5.6 declined this, so Anthropic passed it to Opus 4.8.',
       },
     ]);
     expect(frames.filter((frame) => frame.sessionId === sessionId && frame.kind === 'handover')).toHaveLength(1);
@@ -527,16 +527,16 @@ describe('a round that could not be answered', () => {
     const sessionId = await failedOnOpenAi('assistant', { message: '', attachments: [photo] });
 
     // Without them: the hub kept none, so the model is told what is missing.
-    await post(`/api/v1/assistant/chat/${sessionId}/retry`, { model: 'claude-opus-5-5' });
+    await post(`/api/v1/assistant/chat/${sessionId}/retry`, { model: 'claude-opus-5-6' });
     await idle();
-    expect(asked.at(-1)).toMatchObject({ model: 'claude-opus-5-5', images: 0 });
+    expect(asked.at(-1)).toMatchObject({ model: 'claude-opus-5-6', images: 0 });
     expect(asked.at(-1)!.text.endsWith('(They sent 1 photo, no longer available.)')).toBe(true);
 
     // With them: the photo goes, and no caption is sent as words.
     const second = await failedOnOpenAi('assistant', { message: '', attachments: [photo] });
-    await post(`/api/v1/assistant/chat/${second}/retry`, { model: 'claude-opus-5-5', attachments: [photo] });
+    await post(`/api/v1/assistant/chat/${second}/retry`, { model: 'claude-opus-5-6', attachments: [photo] });
     await idle();
-    expect(asked.at(-1)).toMatchObject({ model: 'claude-opus-5-5', images: 1 });
+    expect(asked.at(-1)).toMatchObject({ model: 'claude-opus-5-6', images: 1 });
     expect(asked.at(-1)!.text.endsWith('Photo')).toBe(false);
   });
 
@@ -569,7 +569,7 @@ describe('a round that could not be answered', () => {
       ['note', 'GPT-6.'],
     ]);
     expect(rows[2]!.data).toMatchObject({ failure: { messageId: rows[0]!.id } });
-    const moved = await post(`/api/v1/assistant/chat/${sessionId}/retry`, { model: 'claude-opus-5-5' });
+    const moved = await post(`/api/v1/assistant/chat/${sessionId}/retry`, { model: 'claude-opus-5-6' });
     expect(moved.statusCode).toBe(409);
     expect((moved.json() as { error: string }).error).toBe('nothing_to_retry');
 
@@ -577,13 +577,13 @@ describe('a round that could not be answered', () => {
     releaseSecond();
     await idle();
     failures.clear();
-    const asking = await post(`/api/v1/assistant/chat/${sessionId}/retry`, { model: 'claude-opus-5-5' });
+    const asking = await post(`/api/v1/assistant/chat/${sessionId}/retry`, { model: 'claude-opus-5-6' });
     expect(asking.statusCode).toBe(202);
     await idle();
     expect(asked.map((entry) => [entry.model, entry.text.split('\n').at(-1)])).toEqual([
       ['gpt-6.2-sol', 'FIRST'],
       ['gpt-6.2-sol', 'SECOND'],
-      ['claude-opus-5-5', 'SECOND'],
+      ['claude-opus-5-6', 'SECOND'],
     ]);
   });
 
@@ -594,7 +594,7 @@ describe('a round that could not be answered', () => {
    * met it again and declined what followed.
    */
   it('leaves a declined message out of every record the conversation is rebuilt from', async () => {
-    refusals.add('claude-opus-5-5');
+    refusals.add('claude-opus-5-6');
     const started = await post('/api/v1/assistant/chat', { message: 'DECLINED REQUEST' });
     await idle();
     const { sessionId } = started.json() as { sessionId: string };
@@ -602,9 +602,9 @@ describe('a round that could not be answered', () => {
     const placeholder = '(They sent a message here that was declined, so it is left out of this record.)';
 
     // A switch of model.
-    await post(`/api/v1/assistant/chat/${sessionId}/messages`, { message: 'on sonnet', model: 'claude-sonnet-5-5' });
+    await post(`/api/v1/assistant/chat/${sessionId}/messages`, { message: 'on sonnet', model: 'claude-sonnet-5-6' });
     await idle();
-    expect(asked.at(-1)!.model).toBe('claude-sonnet-5-5');
+    expect(asked.at(-1)!.model).toBe('claude-sonnet-5-6');
     expect(asked.at(-1)!.text).not.toContain('DECLINED REQUEST');
     expect(asked.at(-1)!.text).toContain(placeholder);
 
@@ -651,27 +651,27 @@ describe('a round that could not be answered', () => {
       return original(id);
     });
     try {
-      const accepted = await post(`/api/v1/assistant/chat/${sessionId}/retry`, { model: 'claude-opus-5-5' });
+      const accepted = await post(`/api/v1/assistant/chat/${sessionId}/retry`, { model: 'claude-opus-5-6' });
       expect(accepted.statusCode).toBe(202);
       await idle();
     } finally {
       spy.mockRestore();
     }
-    expect(asked.some((entry) => entry.model === 'claude-opus-5-5')).toBe(false);
+    expect(asked.some((entry) => entry.model === 'claude-opus-5-6')).toBe(false);
     expect(frames.some((frame) => frame.sessionId === sessionId && frame.phase === 'turn')).toBe(true);
     const rows = await read('assistant', sessionId);
     expect(rows.at(-1)!.data).not.toHaveProperty('retried');
 
-    const again = await post(`/api/v1/assistant/chat/${sessionId}/retry`, { model: 'claude-opus-5-5' });
+    const again = await post(`/api/v1/assistant/chat/${sessionId}/retry`, { model: 'claude-opus-5-6' });
     expect(again.statusCode).toBe(202);
     await idle();
-    expect(asked.at(-1)!.model).toBe('claude-opus-5-5');
+    expect(asked.at(-1)!.model).toBe('claude-opus-5-6');
   });
 
   it('marks a failure asked again only once the turn has really begun', async () => {
     const sessionId = await failedOnOpenAi('assistant');
-    unopenable.add('claude-opus-5-5');
-    const accepted = await post(`/api/v1/assistant/chat/${sessionId}/retry`, { model: 'claude-opus-5-5' });
+    unopenable.add('claude-opus-5-6');
+    const accepted = await post(`/api/v1/assistant/chat/${sessionId}/retry`, { model: 'claude-opus-5-6' });
     expect(accepted.statusCode).toBe(202);
     await idle();
     const rows = await read('assistant', sessionId);
@@ -680,7 +680,7 @@ describe('a round that could not be answered', () => {
     expect(rows[1]!.data).not.toHaveProperty('retried');
     expect(rows.at(-1)).toMatchObject({
       role: 'note',
-      data: { failure: { model: 'claude-opus-5-5', kind: 'unavailable', messageId: rows[0]!.id } },
+      data: { failure: { model: 'claude-opus-5-6', kind: 'unavailable', messageId: rows[0]!.id } },
     });
     expect(frames.some((frame) => frame.sessionId === sessionId && frame.phase === 'amend')).toBe(false);
   });
@@ -691,16 +691,16 @@ describe('the words on a failure', () => {
 
   it('names the model and the vendor’s account, for every kind the classifier knows', () => {
     const said = (kind: ConstructorParameters<typeof AiUnavailableError>[0]) =>
-      failureSentence('anthropic', 'claude-opus-5-5', new AiUnavailableError(kind, 'raw')).text;
-    expect(said('billing')).toBe('Opus 5.5 couldn’t answer: this home’s Anthropic account is out of credit.');
-    expect(said('usage_limit')).toBe('Opus 5.5 couldn’t answer: this home’s Anthropic account has reached its usage limit.');
+      failureSentence('anthropic', 'claude-opus-5-6', new AiUnavailableError(kind, 'raw')).text;
+    expect(said('billing')).toBe('Opus 5.6 couldn’t answer: this home’s Anthropic account is out of credit.');
+    expect(said('usage_limit')).toBe('Opus 5.6 couldn’t answer: this home’s Anthropic account has reached its usage limit.');
     expect(said('rate_limited')).toBe(
-      'Opus 5.5 couldn’t answer: Anthropic is limiting how fast this home’s key can be used. Try again in a minute.',
+      'Opus 5.6 couldn’t answer: Anthropic is limiting how fast this home’s key can be used. Try again in a minute.',
     );
-    expect(said('auth_failed')).toBe('Opus 5.5 couldn’t answer: Anthropic didn’t accept this home’s key.');
-    expect(said('overloaded')).toBe('Opus 5.5 couldn’t answer: Anthropic is overloaded right now.');
-    expect(said('network')).toBe('Opus 5.5 couldn’t answer: your hub couldn’t reach Anthropic.');
-    expect(said('aborted')).toBe('Opus 5.5 took too long to answer, so your hub stopped waiting.');
+    expect(said('auth_failed')).toBe('Opus 5.6 couldn’t answer: Anthropic didn’t accept this home’s key.');
+    expect(said('overloaded')).toBe('Opus 5.6 couldn’t answer: Anthropic is overloaded right now.');
+    expect(said('network')).toBe('Opus 5.6 couldn’t answer: your hub couldn’t reach Anthropic.');
+    expect(said('aborted')).toBe('Opus 5.6 took too long to answer, so your hub stopped waiting.');
   });
 
   it('says a voice OpenAI would not open in the same words, with the kind beside them', () => {
@@ -738,11 +738,11 @@ describe('the words on a failure', () => {
 
   it('offers the other vendor’s model on the failed one’s tier, and only when it can run', () => {
     expect(switchOffer('openai', 'gpt-6.2-sol', usable)).toEqual({
-      model: 'claude-opus-5-5',
-      label: 'Opus 5.5',
+      model: 'claude-opus-5-6',
+      label: 'Opus 5.6',
       provider: 'anthropic',
     });
-    expect(switchOffer('anthropic', 'claude-opus-5-5', usable)).toEqual({
+    expect(switchOffer('anthropic', 'claude-opus-5-6', usable)).toEqual({
       model: 'gpt-6.2-sol',
       label: 'GPT-6.2 Sol',
       provider: 'openai',
@@ -750,11 +750,11 @@ describe('the words on a failure', () => {
     // The quicker, cheaper tier is answered on the quicker, cheaper tier —
     // never by the other vendor's default at four times the price.
     expect(switchOffer('openai', 'gpt-6.1-terra', usable)).toEqual({
-      model: 'claude-sonnet-5-5',
-      label: 'Sonnet 5.5',
+      model: 'claude-sonnet-5-6',
+      label: 'Sonnet 5.6',
       provider: 'anthropic',
     });
-    expect(switchOffer('anthropic', 'claude-sonnet-5-5', usable)).toMatchObject({ model: 'gpt-6.1-terra' });
+    expect(switchOffer('anthropic', 'claude-sonnet-5-6', usable)).toMatchObject({ model: 'gpt-6.1-terra' });
     expect(switchOffer('openai', 'gpt-6-luna', usable)).toMatchObject({ model: 'claude-haiku-5-5' });
     expect(switchOffer('anthropic', 'claude-haiku-5-5', usable)).toMatchObject({ model: 'gpt-6-luna' });
     expect(switchOffer('openai', 'gpt-6.3-astra', usable)).toMatchObject({ model: 'claude-fable-5-2' });
@@ -762,12 +762,12 @@ describe('the words on a failure', () => {
     // A retired model is read as the one that replaced it, which keeps its tier.
     expect(switchOffer('anthropic', 'claude-fable-5-1', usable)).toMatchObject({ model: 'gpt-6.3-astra' });
     expect(switchOffer('openai', 'gpt-6.2-astra', usable)).toMatchObject({ model: 'claude-fable-5-2' });
-    expect(switchOffer('openai', 'gpt-5.6-terra', usable)).toMatchObject({ model: 'claude-sonnet-5-5' });
+    expect(switchOffer('openai', 'gpt-5.6-terra', usable)).toMatchObject({ model: 'claude-sonnet-5-6' });
     expect(switchOffer('anthropic', 'claude-sonnet-4-6', usable)).toMatchObject({ model: 'gpt-6.1-terra' });
     // One this build never knew has no tier: the other vendor's default.
-    expect(switchOffer('openai', 'gpt-7-nova', usable)).toMatchObject({ model: 'claude-opus-5-5' });
+    expect(switchOffer('openai', 'gpt-7-nova', usable)).toMatchObject({ model: 'claude-opus-5-6' });
     // Nothing the home cannot run, and nothing for a vendor this build has no other for.
-    expect(switchOffer('anthropic', 'claude-sonnet-5-5', { anthropic: true, openai: false })).toBeUndefined();
+    expect(switchOffer('anthropic', 'claude-sonnet-5-6', { anthropic: true, openai: false })).toBeUndefined();
     expect(switchOffer('someone-else', 'gpt-6.2-sol', usable)).toBeUndefined();
   });
 
@@ -825,7 +825,7 @@ describe('which failure is asked again', () => {
   it('leaves out a declined message and its refusal, until somebody has asked it again', () => {
     const refused = (id: string, messageId: string, retried?: boolean) =>
       row(id, 'note', {
-        failure: { provider: 'anthropic', model: 'claude-opus-5-5', kind: 'refused', messageId },
+        failure: { provider: 'anthropic', model: 'claude-opus-5-6', kind: 'refused', messageId },
         ...(retried ? { retried: { model: 'gpt-6.2-sol' } } : {}),
       });
     expect([...declinedRows([row('m1', 'user'), refused('n1', 'm1')])].sort()).toEqual(['m1', 'n1']);

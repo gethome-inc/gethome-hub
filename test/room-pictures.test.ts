@@ -186,14 +186,14 @@ describe('RoomPictureService', () => {
     const { pictures } = service({ locate });
     const readers: Locator = async () => [
       { provider: 'openai', modelId: 'gpt-6.1-terra', apiKey: 'sk-openai' },
-      { provider: 'anthropic', modelId: 'claude-sonnet-5-5', apiKey: 'sk-ant' },
+      { provider: 'anthropic', modelId: 'claude-sonnet-5-6', apiKey: 'sk-ant' },
     ];
     const record = await pictures.draw({ ...input, locator: readers });
 
     const asked = locate.mock.calls.map((call) => (call as [{ provider: string; modelId: string; apiKey: string }])[0]);
     expect(asked.map(({ provider, modelId, apiKey }) => ({ provider, modelId, apiKey }))).toEqual([
       { provider: 'openai', modelId: 'gpt-6.1-terra', apiKey: 'sk-openai' },
-      { provider: 'anthropic', modelId: 'claude-sonnet-5-5', apiKey: 'sk-ant' },
+      { provider: 'anthropic', modelId: 'claude-sonnet-5-6', apiKey: 'sk-ant' },
     ]);
     expect(record.markers).toEqual([{ deviceId: 'tv', x: 0.2, y: 0.6, source: 'seen' }]);
     await pictures.settled();
@@ -202,7 +202,7 @@ describe('RoomPictureService', () => {
   it('asks nobody after the first answer, and keeps the drawing when every reader fails', async () => {
     const readers: Locator = async () => [
       { provider: 'openai', modelId: 'gpt-6.1-terra', apiKey: 'sk-openai' },
-      { provider: 'anthropic', modelId: 'claude-sonnet-5-5', apiKey: 'sk-ant' },
+      { provider: 'anthropic', modelId: 'claude-sonnet-5-6', apiKey: 'sk-ant' },
     ];
     const answered = service();
     await answered.pictures.draw({ ...input, locator: readers });
@@ -410,7 +410,7 @@ describe('reading the devices off a picture', () => {
       async () => new Response(JSON.stringify({ error: { message: 'invalid x-api-key' } }), { status: 401 }),
     ) as unknown as typeof fetch;
     await expect(
-      locateDevices({ provider: 'anthropic', modelId: 'claude-opus-5-5', apiKey: 'bad', picture: png(1), devices, fetchImpl }),
+      locateDevices({ provider: 'anthropic', modelId: 'claude-opus-5-6', apiKey: 'bad', picture: png(1), devices, fetchImpl }),
     ).rejects.toMatchObject({ kind: 'auth_failed', message: 'invalid x-api-key' });
   });
 
@@ -426,7 +426,7 @@ describe('reading the devices off a picture', () => {
     id: 'msg_1',
     type: 'message',
     role: 'assistant',
-    model: 'claude-opus-5-5',
+    model: 'claude-opus-5-6',
     content: [
       { type: 'tool_use', id: 'toolu_1', name: 'submit_points', input: { devices: [{ id: 'tv', x: 0.2, y: 0.3, seen: true }] } },
     ],
@@ -443,7 +443,7 @@ describe('reading the devices off a picture', () => {
     }) as unknown as typeof fetch;
     const result = await locateDevices({
       provider: 'anthropic',
-      modelId: 'claude-opus-5-5',
+      modelId: 'claude-opus-5-6',
       apiKey: 'sk-ant',
       picture: png(1),
       devices,
@@ -471,7 +471,7 @@ describe('reading the devices off a picture', () => {
     }) as unknown as typeof fetch;
     const result = await locateDevices({
       provider: 'anthropic',
-      modelId: 'claude-opus-5-5',
+      modelId: 'claude-opus-5-6',
       apiKey: 'sk-ant',
       picture: png(1),
       devices,
@@ -506,7 +506,7 @@ describe('reading the devices off a picture', () => {
         content: [
           {
             type: 'fallback',
-            from: { model: 'claude-opus-5-5' },
+            from: { model: 'claude-opus-5-6' },
             to: { model: 'claude-opus-4-8' },
             trigger: { type: 'refusal', category: 'cyber' },
           },
@@ -516,7 +516,7 @@ describe('reading the devices off a picture', () => {
           input_tokens: 1900,
           output_tokens: 320,
           iterations: [
-            iteration('message', 'claude-opus-5-5', 1800, 0),
+            iteration('message', 'claude-opus-5-6', 1800, 0),
             iteration('fallback_message', 'claude-opus-4-8', 1900, 320),
           ],
         },
@@ -524,7 +524,7 @@ describe('reading the devices off a picture', () => {
     }) as unknown as typeof fetch;
     const result = await locateDevices({
       provider: 'anthropic',
-      modelId: 'claude-opus-5-5',
+      modelId: 'claude-opus-5-6',
       apiKey: 'sk-ant',
       picture: png(1),
       devices,
@@ -532,7 +532,7 @@ describe('reading the devices off a picture', () => {
     });
     expect(result.located).toEqual([{ deviceId: 'tv', x: 0.6, y: 0.4, seen: true }]);
     expect(result.costUsd).toBeCloseTo(
-      estimateCostUsd('claude-opus-5-5', { input_tokens: 1800, output_tokens: 0 }) +
+      estimateCostUsd('claude-opus-5-6', { input_tokens: 1800, output_tokens: 0 }) +
         estimateCostUsd('claude-opus-4-8', { input_tokens: 1900, output_tokens: 320 }),
       12,
     );
@@ -548,10 +548,10 @@ describe('reading the devices off a picture', () => {
     ] as const) {
       const fetchImpl = vi.fn(async () => anthropicReply(pointsMessage(stopReason))) as unknown as typeof fetch;
       await expect(
-        locateDevices({ provider: 'anthropic', modelId: 'claude-opus-5-5', apiKey: 'sk-ant', picture: png(1), devices, fetchImpl }),
+        locateDevices({ provider: 'anthropic', modelId: 'claude-opus-5-6', apiKey: 'sk-ant', picture: png(1), devices, fetchImpl }),
       ).rejects.toBeInstanceOf(LocateError);
       await expect(
-        locateDevices({ provider: 'anthropic', modelId: 'claude-opus-5-5', apiKey: 'sk-ant', picture: png(1), devices, fetchImpl }),
+        locateDevices({ provider: 'anthropic', modelId: 'claude-opus-5-6', apiKey: 'sk-ant', picture: png(1), devices, fetchImpl }),
       ).rejects.toMatchObject({ kind });
     }
   });
@@ -595,7 +595,7 @@ describe('the reader', () => {
       await settings.setAiKey('anthropic', 'sk-ant-api-key-0000');
       await settings.setAiModel('claude-fable-5-2', 'anthropic');
       expect(await homeLocator(settings)()).toEqual([
-        { provider: 'anthropic', modelId: 'claude-sonnet-5-5', apiKey: 'sk-ant-api-key-0000' },
+        { provider: 'anthropic', modelId: 'claude-sonnet-5-6', apiKey: 'sk-ant-api-key-0000' },
       ]);
 
       // Recognition still runs on Anthropic; the picture goes to OpenAI first,
@@ -604,7 +604,7 @@ describe('the reader', () => {
       expect((await settings.getAiSettings()).provider).toBe('anthropic');
       const both = [
         { provider: 'openai', modelId: 'gpt-6.1-terra', apiKey: 'sk-openai-key-0000' },
-        { provider: 'anthropic', modelId: 'claude-sonnet-5-5', apiKey: 'sk-ant-api-key-0000' },
+        { provider: 'anthropic', modelId: 'claude-sonnet-5-6', apiKey: 'sk-ant-api-key-0000' },
       ];
       expect(await homeLocator(settings)()).toEqual(both);
 

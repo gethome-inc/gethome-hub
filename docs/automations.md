@@ -922,7 +922,7 @@ fact about a run that already happened and must not move at all. So `provider`
 and `modelId` are the columns verbatim, and only `model` — the label an app
 draws — is looked up, from the model's **own** row in `MODELS` (`src/ai/models.ts`),
 which every model the hub has ever run keeps: a chat that ran on Opus 5 still
-says "Opus 5" after Opus 5.5 replaces it, never the successor's name. That used
+says "Opus 5" after Opus 5.6 replaces it, never the successor's name. That used
 to fall back to the raw id once a model was retired, on the argument that the
 alternative was a second table of names nothing kept honest; the answer to that
 is a column on the one table that already had a row per model, beside its price,
@@ -1148,14 +1148,15 @@ would put the reply in the transcript twice.
 from either pump — it is the same fact in both, and the loop is the one place
 that already has `said` and `calls` in hand.
 
-**On Opus 5.5 and Sonnet 5.5 most of it arrives as reasoning instead, and that
+**On Opus 5.6 and Sonnet 5.6 most of it arrives as reasoning instead, and that
 is fine.** From Opus 5.5 (as on Fable 5.1 and 5.2) the short notes a model writes
 between tool calls come back as *progress-update* `thinking` blocks rather than
-`text` — at most one before each call; Sonnet 5.5 does the same with any note
+`text` — at most one before each call; Sonnet does the same from Sonnet 5.5 with any note
 longer than a sentence or two, and leaves a shorter remark as `text`. The
 transport asks for `display: 'summarized'`, which returns their text mixed in
-with the summarized reasoning, so the narration still streams: over `thinking`
-rather than `delta`, and it is hung on the step's `detail` with the rest of that
+with the summarized reasoning, so the narration still reaches the page: over
+`thinking` rather than `delta`, and on Opus 5.6 and Sonnet 5.6 a block at a
+time, since each summary is sent whole once its block ends. It is hung on the step's `detail` with the rest of that
 round's reasoning (next section) rather than written as a `said` step. `said`
 still fires for whatever does arrive as `text`. The alternative,
 `display: 'updates'` (a beta header), returns the notes *without* the reasoning

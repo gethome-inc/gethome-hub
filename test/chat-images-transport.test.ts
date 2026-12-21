@@ -75,7 +75,7 @@ function anthropicSent(): { role: string; content: unknown }[] {
 
 describe('photos on Anthropic', () => {
   it('sends a text-only message exactly as it always did', async () => {
-    const transport = createAnthropicTransport(options('claude-opus-5-5'));
+    const transport = createAnthropicTransport(options('claude-opus-5-6'));
     transport.pushUser('hello');
     await transport.round(undefined, unstopped);
     // A plain string, not a one-block array: the cached prefix of every
@@ -84,7 +84,7 @@ describe('photos on Anthropic', () => {
   });
 
   it('puts the photos first and the words after them, in one user turn', async () => {
-    const transport = createAnthropicTransport(options('claude-opus-5-5'));
+    const transport = createAnthropicTransport(options('claude-opus-5-6'));
     transport.pushUser('what is this?', [jpeg, png]);
     await transport.round(undefined, unstopped);
     expect(anthropicSent()[0]).toEqual({
@@ -98,7 +98,7 @@ describe('photos on Anthropic', () => {
   });
 
   it('sends a photo on its own with no empty text block, which the API refuses', async () => {
-    const transport = createAnthropicTransport(options('claude-opus-5-5'));
+    const transport = createAnthropicTransport(options('claude-opus-5-6'));
     transport.pushUser('', [jpeg]);
     await transport.round(undefined, unstopped);
     expect(anthropicSent()[0]).toEqual({
@@ -108,7 +108,7 @@ describe('photos on Anthropic', () => {
   });
 
   it('carries an answer’s photo after the tool results, never ahead of them', async () => {
-    const transport = createAnthropicTransport(options('claude-opus-5-5'));
+    const transport = createAnthropicTransport(options('claude-opus-5-6'));
     transport.pushUser('which lamp?');
     transport.pushToolResults([{ id: 'toolu_1', text: 'this one' }], [jpeg]);
     await transport.round(undefined, unstopped);

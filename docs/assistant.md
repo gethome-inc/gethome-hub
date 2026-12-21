@@ -12,7 +12,7 @@ scenes, says what it can and cannot do — and hands the jobs that belong to
 another agent over to it.
 
 It runs on **either vendor**, on a model the home chooses: **Fable 5.2**, **Opus
-5.5**, **Sonnet 5.5** or **Haiku 5.5** on Anthropic, **GPT-6.3 Astra**, **GPT-6.2
+5.6**, **Sonnet 5.6** or **Haiku 5.5** on Anthropic, **GPT-6.3 Astra**, **GPT-6.2
 Sol**, **GPT-6.1 Terra** or **GPT-6 Luna** on OpenAI — the same four rungs on
 both. That list is its own rather than the mapper's, and the difference is the
 trade: a mapping descriptor is cached against a device *model* and shapes every
@@ -21,7 +21,8 @@ for ever and the mapper never offers one. A conversation is many small rounds,
 read the moment they arrive and answered with another message when the reply is
 poor — so what a round costs is a real choice somebody can make, and both halves
 of it are visible. **A home that chose a model this build has retired is moved
-to the one that replaced it** — Opus 5 → Opus 5.5, Sonnet 5 → Sonnet 5.5,
+to the one that replaced it** — Opus 5 → Opus 5.5 → Opus 5.6,
+Sonnet 5 → Sonnet 5.5 → Sonnet 5.6,
 GPT-5.6 Sol → GPT-6 Sol → GPT-6.1 Sol → GPT-6.2 Sol, GPT-6 Astra → GPT-6.2 Astra →
 GPT-6.3 Astra, GPT-5.6 Terra → GPT-6.1 Terra, each on
 its own tier — on the vendor it chose, resolved whenever the settings are read
@@ -45,7 +46,7 @@ OpenAI key never pulls the Anthropic client into its graph. That is
 **The provider follows the model id**, and there is no second stored column —
 ids do not collide across vendors, so one setting says both things and they can
 never disagree. What is new beside it is that resolution is **key-aware**: a
-home that has only ever had an OpenAI key still has `claude-opus-5-5` stored (it
+home that has only ever had an OpenAI key still has `claude-opus-5-6` stored (it
 is the default and nobody chose it), so a stored choice counts only while its
 provider has a usable key, and otherwise falls back to the one that does. A
 stored Claude *subscription token* is not a usable key — the loops authenticate
@@ -62,7 +63,7 @@ lists fixed that and left the same gap one retirement later: the day a model
 leaves every list, every chat that ran on it drops to its raw id. So the name
 lives on the model's row in `MODELS`, beside its price, which every model the
 hub has ever run keeps — looked up **per provider**, because it says who ran
-what — and a chat that ran on Opus 5 still says "Opus 5" after Opus 5.5 has
+what — and a chat that ran on Opus 5 still says "Opus 5" after Opus 5.6 has
 replaced it.
 
 ## Two agents, one runtime
@@ -193,7 +194,7 @@ no other model takes it. **The old conversation's spend is banked first and the 
 cursor reset after**, or the delta `record` writes would lose what the old one
 ran up since its last row and under-record the new one until it caught up. A
 revived conversation reopens on the model the newest message that named one
-asked for, while it is offered and its key usable; a message naming none leaves
+asked for, or on the one that replaced it, while its key is usable; a message naming none leaves
 a conversation on what it is running, live or revived, so the two cannot
 disagree. A model this home cannot run is refused at the route
 (`409 model_unavailable`) before the message is taken.
@@ -244,9 +245,9 @@ never its bytes. **And the provider history lets it go**: once a round that
 carried a photo is over, the session is *rebased* — spend banked, a fresh
 conversation on the same model, primed with the record of everything said —
 before the next queued turn begins. The history cannot be edited instead,
-because Fable 5.2 (as Fable 5.1, Opus 5.5 and Sonnet 5.5 before it) binds each
-thinking block to everything ahead of it — on every key, where the earlier models
-checked only keys opened from 31 August 2026 — and a conversation may only be
+because Fable 5.2, Opus 5.6 and Sonnet 5.6 bind each thinking block to
+everything ahead of it and check it on every key — the models before them
+checked only keys opened from 31 August 2026 — so a conversation may only be
 appended to; a photo left in it would sit in memory
 for the session's two hours on a board with thirty megabytes to spare, and be
 re-sent and paid for every round after. **It happens whether or not the
@@ -1081,7 +1082,7 @@ device recognition and reading a room picture). It was deliberately off for a
 while, on two arguments that turned out weaker than the cost of a refusal: that
 a domestic workload would almost never trip a classifier — but a home is full
 of locks, alarms, cameras and its own network, which is exactly what `cyber`
-fires on, and Opus 5.5 adds a `bio` classifier — and that the parameter is a
+fires on, and Opus 5.5 added a `bio` classifier — and that the parameter is a
 beta with a history of renames under firmware that updates on its own
 schedule. The second is answered rather than accepted: **a request the API
 refuses because of the field is sent again without it, once, and when that one
@@ -1117,8 +1118,8 @@ another model still finds them.
 the other vendor's** (`chat/failure.ts`): *GPT-6.2 Sol couldn't answer: this
 home's OpenAI account is out of credit.*, with `data.failure` naming the model
 and the kind, and `data.switchTo` the other vendor's model on the same tier
-where this home has that key — a chat on GPT-6.1 Terra is offered Sonnet 5.5,
-not Opus 5.5 at four times the price (`agentCounterpart`). It used to be the
+where this home has that key — a chat on GPT-6.1 Terra is offered Sonnet 5.6,
+not Opus 5.6 at four times the price (`agentCounterpart`). It used to be the
 provider's status and JSON relayed, in a home with a perfectly good key from
 the other vendor beside it. An app can
 offer the switch as a doorway on the note, and pressing it is

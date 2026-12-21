@@ -333,8 +333,9 @@ export class AutomationChat extends ChatRuntime<AutomationTurn> {
      * at all, and `getAiSettings` has already decided that.
      */
     /**
-     * **A conversation that chose its own model runs on it**, while that model
-     * is still offered and its vendor's key usable — the picker in the chat,
+     * **A conversation that chose its own model runs on it**, or on its
+     * successor once it is retired, while its vendor's key is usable — the
+     * picker in the chat,
      * applied to this one conversation and to nobody else's. Through
      * `requestedAgentModel`, so whether a vendor counts is still decided in
      * one place; an id it cannot run falls back to this agent's own setting,
