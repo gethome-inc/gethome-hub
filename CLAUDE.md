@@ -272,11 +272,12 @@ this review.
    skips drafts. Use a fresh subagent, never a fork of the session that wrote the
    code. Give it the diff, the goal and the rules the change has to keep
    (*Shipped* above, and the `CLAUDE.md` of each directory it touches), not your
-   own conclusions.
+   own conclusions. It reports to you, not on the pull request.
 2. **Wait for CI and for Codex to finish.** Codex's summary comment says when it
-   has, usually within ten minutes. Sometimes it never starts, or says it is
-   running for ever: after 30 minutes ask once with `@codex review`, and if
-   another 30 bring nothing, go on and say so in step 7.
+   has, usually within ten minutes, and for which commit: after you ask again it
+   goes on saying *Completed* for the old one until the new run starts. Sometimes
+   it never starts, or says it is running for ever: after 30 minutes ask once with
+   `@codex review`, and if another 30 bring nothing, go on and say so in step 7.
    **Then read everything written there**, with `gh api --paginate` (without it
    only the first 30 items come back):
    `repos/gethome-inc/gethome-hub/pulls/<n>/comments` (inline),
@@ -293,14 +294,14 @@ this review.
 5. **Answer each thread and resolve it**: which commit fixes it and how that was
    checked, or why nothing changed. A finding that moved to a pull request of its
    own, Codex's included, is answered with a link to that one and resolved.
-   Resolving is GraphQL's `resolveReviewThread`,
-   with the thread ids from
+   Resolving is GraphQL's `resolveReviewThread`, with the thread ids from
    `pullRequest { reviewThreads(first: 100) { nodes { id isResolved comments(first: 1) { nodes { databaseId } } } } }`.
    *Codex's review comments* below has the rest of the rule for Codex's.
 6. **Have an agent that did not write the fixes review them once**, since they
    can bring problems of their own. Fix what is real there too, but don't ask for
    a third review. The `@codex review` that a top-level finding of Codex's needs
-   is not one.
+   is not one, but ask for it once per push: if the same finding comes back on
+   unchanged code, link the earlier answer and go on.
 7. **After the last push, wait for CI again**, and for Codex if you asked it
    again, with the same limit as in step 2, **and read new comments.** Only then
    tell the owner, in the session, that the pull request is ready: what the
@@ -335,8 +336,9 @@ left standing keeps its bundle for ever: an installable build of something
   another checkout: `git worktree remove <path>`, then `git branch -d <branch>`.
   Never force either. `worktree remove` deletes ignored files without a word, and
   `data/` is the whole database of a hub somebody ran there, so look first, with
-  `git status --ignored`. `-d` can refuse a branch that is safely merged, when
-  another branch is checked out: leave that one and say so.
+  `git -C <path> status --ignored`: if it lists anything but `node_modules/` and
+  `dist/`, keep the worktree and say so. `-d` can refuse a branch that is safely
+  merged, when another branch is checked out: leave that one and say so.
 
 ## Architecture: the boundaries that matter
 
