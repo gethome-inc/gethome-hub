@@ -115,7 +115,7 @@ describe('the assistant', () => {
       };
       const scriptedDelegate: AutomationConversation = {
         provider: 'anthropic',
-        modelId: 'claude-opus-5-5',
+        modelId: 'claude-opus-5-6',
         effort: 'medium' as const,
         awaitingAnswer: () => false,
         costUsd: () => 0.02,
@@ -146,7 +146,7 @@ describe('the assistant', () => {
       };
       const scripted: AgentConversation<AssistantTurn> = {
         provider: 'anthropic',
-        modelId: 'claude-opus-5-5',
+        modelId: 'claude-opus-5-6',
         effort: 'medium' as const,
         awaitingAnswer: () => false,
         costUsd: options?.cost ?? (() => 0.04),
@@ -598,9 +598,9 @@ describe('the assistant', () => {
       provider: 'anthropic',
       modelId: AGENT_MODELS.anthropic.default,
     });
-    expect(effectiveAgentModel('claude-sonnet-5-5', both)).toEqual({
+    expect(effectiveAgentModel('claude-sonnet-5-6', both)).toEqual({
       provider: 'anthropic',
-      modelId: 'claude-sonnet-5-5',
+      modelId: 'claude-sonnet-5-6',
     });
     // A model this build no longer offers is stored happily and is simply not
     // what runs — silently keeping a home on a retired one is the failure. The
@@ -608,15 +608,15 @@ describe('the assistant', () => {
     // choice and the retired id was not. And it runs what replaced it.
     expect(effectiveAgentModel('claude-opus-4-6', both)).toEqual({
       provider: 'anthropic',
-      modelId: 'claude-opus-5-5',
+      modelId: 'claude-opus-5-6',
     });
 
-    await settings.setAssistantModel('claude-sonnet-5-5');
-    expect((await settings.getAiSettings()).assistant.model).toBe('claude-sonnet-5-5');
+    await settings.setAssistantModel('claude-sonnet-5-6');
+    expect((await settings.getAiSettings()).assistant.model).toBe('claude-sonnet-5-6');
     // And a home that chose Sonnet 5 is on the model that replaced it — the
     // cheaper tier's successor, not the default.
     await settings.setAssistantModel('claude-sonnet-5');
-    expect((await settings.getAiSettings()).assistant.model).toBe('claude-sonnet-5-5');
+    expect((await settings.getAiSettings()).assistant.model).toBe('claude-sonnet-5-6');
   });
 
   it('runs on the key the home actually has, whatever model is stored', async () => {
@@ -629,7 +629,7 @@ describe('the assistant', () => {
      * that is configured.
      */
     const onlyOpenAi = { anthropic: false, openai: true };
-    expect(effectiveAgentModel('claude-opus-5-5', onlyOpenAi)).toEqual({
+    expect(effectiveAgentModel('claude-opus-5-6', onlyOpenAi)).toEqual({
       provider: 'openai',
       modelId: AGENT_MODELS.openai.default,
     });
@@ -646,7 +646,7 @@ describe('the assistant', () => {
       modelId: 'gpt-6.1-terra',
     });
     // Neither key is the only case with no answer — the caller refuses on it.
-    expect(effectiveAgentModel('claude-opus-5-5', { anthropic: false, openai: false })).toBeNull();
+    expect(effectiveAgentModel('claude-opus-5-6', { anthropic: false, openai: false })).toBeNull();
 
     // End to end: the same home, through the settings route both agents read.
     await settings.setAiKey('openai', 'sk-proj-test');
@@ -661,30 +661,30 @@ describe('the assistant', () => {
     // One list, a column each: answering questions about the house and writing
     // the rules it runs by itself are different jobs, and a home may want to
     // spend differently on them.
-    await settings.setAssistantModel('claude-sonnet-5-5');
-    await settings.setAutomationsModel('claude-opus-5-5');
+    await settings.setAssistantModel('claude-sonnet-5-6');
+    await settings.setAutomationsModel('claude-opus-5-6');
     let ai = await settings.getAiSettings();
     expect([ai.assistant.model, ai.automations.model]).toEqual([
-      'claude-sonnet-5-5',
-      'claude-opus-5-5',
+      'claude-sonnet-5-6',
+      'claude-opus-5-6',
     ]);
 
-    await settings.setAutomationsModel('claude-sonnet-5-5');
+    await settings.setAutomationsModel('claude-sonnet-5-6');
     ai = await settings.getAiSettings();
     // Moving one leaves the other exactly where it was — which the automations
     // agent could not have said before, because it read the *mapper's* column.
-    expect(ai.automations.model).toBe('claude-sonnet-5-5');
-    expect(ai.assistant.model).toBe('claude-sonnet-5-5');
+    expect(ai.automations.model).toBe('claude-sonnet-5-6');
+    expect(ai.assistant.model).toBe('claude-sonnet-5-6');
 
     // And the mapper's own choice reaches neither, in either direction: a
     // descriptor is cached against a device model for ever, which is why that
     // list offers one model and this one offers two.
-    await settings.setAiModel('claude-opus-5-5', 'anthropic');
+    await settings.setAiModel('claude-opus-5-6', 'anthropic');
     await settings.setAssistantModel(null);
     ai = await settings.getAiSettings();
-    expect(ai.anthropic.model).toBe('claude-opus-5-5');
+    expect(ai.anthropic.model).toBe('claude-opus-5-6');
     expect(ai.assistant.model).toBe(AGENT_MODELS.anthropic.default);
-    expect(ai.automations.model).toBe('claude-sonnet-5-5');
+    expect(ai.automations.model).toBe('claude-sonnet-5-6');
   });
 
   it('says which class of refusal it was, where the category is one a home can trip', async () => {
@@ -697,7 +697,7 @@ describe('the assistant', () => {
     expect(refusalSentence(null)).toBe(
       'The model declined to answer that. Try asking for it differently.',
     );
-    // Sonnet 5.5 adds `general_harms`, which benign requests can trip — and
+    // Sonnet 5.6 adds `general_harms`, which benign requests can trip — and
     // there "ask it differently" is the useful sentence, so it keeps that one.
     expect(refusalSentence('general_harms')).toBe(
       'The model declined to answer that. Try asking for it differently.',
@@ -1088,7 +1088,7 @@ describe('the assistant', () => {
         script: async (context) => {
           context?.onDelta?.('Sure.');
           await pause(60);
-          context?.onHandOver?.('Claude Sonnet 5.5', 'Claude Opus 5.5', false);
+          context?.onHandOver?.('Claude Sonnet 5.6', 'Claude Opus 5.6', false);
         },
       });
       const started = await assistant.start({ memberId, message: 'hello' });

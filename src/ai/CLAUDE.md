@@ -64,7 +64,7 @@ domains — update them in the same change.
   unit of it the home ever meets until somebody remaps; a few cents on a job
   that runs a handful of times in a hub's life does not buy that risk. That is
   an argument about *cheaper* models, so OpenAI offers GPT-6.3 Astra above
-  GPT-6.2 Sol and Anthropic offers Fable 5.2 above Opus 5.5 — and the test pins
+  GPT-6.2 Sol and Anthropic offers Fable 5.2 above Opus 5.6 — and the test pins
   the invariant, not a count. The half that is easy to miss is
   **`effectiveModel`: a stored model counts only while it is still offered**,
   or retiring one leaves the homes that had chosen it as the only homes still
@@ -76,7 +76,7 @@ domains — update them in the same change.
   **What runs instead is the retired model's successor**, and that is one table
   rather than three (`MODELS` in `models.ts`: a row per model the hub has ever
   run, carrying its price, its name and the model that replaced it — Opus 5 →
-  Opus 5.5, Sonnet 5 → Sonnet 5.5, GPT-5.6 Sol → GPT-6 Sol → GPT-6.1 Sol →
+  Opus 5.5 → Opus 5.6, Sonnet 5 → Sonnet 5.5 → Sonnet 5.6, GPT-5.6 Sol → GPT-6 Sol → GPT-6.1 Sol →
   GPT-6.2 Sol, GPT-6 Astra → GPT-6.2 Astra → GPT-6.3 Astra,
   GPT-5.6 Terra → GPT-6.1 Terra). Three rules, and **a tier keeps its tier**
   beside them: a Sonnet's successor is the next Sonnet and a Terra's the next
@@ -570,7 +570,10 @@ domains — update them in the same change.
   which "Writing it up for you" has already announced — and the reasoning is
   streamed, which only works
   because the loop asks for `display: 'summarized'` (this model's default
-  streams thinking blocks empty). `kind` is what an app draws a mark from and is
+  streams thinking blocks empty). On Opus 5.6 and Sonnet 5.6 a summary arrives
+  whole when its block ends, behind empty deltas about once a second, which the
+  transport drops rather than send every open page a frame with nothing in it.
+  `kind` is what an app draws a mark from and is
   about the *shape of the act* rather than the tool — three tools all mean
   "reading your home" — so a new tool needs no app release; it is an open
   string, the `commandFailed.kind` rule.
@@ -609,8 +612,8 @@ domains — update them in the same change.
   of the step already on screen; it is hung on that step's `detail` when the next
   step lands, when prose is said, or when the reply starts — the last because a
   round can end without another step. Only into an empty slot: a tool's own
-  `detail` is the better sentence wherever there is one. (On Opus 5.5 and Sonnet
-  5.5 the notes a model writes between tool calls arrive as *progress-update*
+  `detail` is the better sentence wherever there is one. (From Opus 5.5 and Sonnet
+  5.5 on, the notes a model writes between tool calls arrive as *progress-update*
   `thinking` blocks rather than `text`, so they reach the trail this way — as
   reasoning on the step's `detail` — and not as a `said` step;
   `display: 'summarized'` is what returns their text at all, and `'updates'`
@@ -732,7 +735,9 @@ domains — update them in the same change.
   last `fallback` block — thinking, a client call, a server call without its
   result or made from inside one that has none, a text block with nothing in
   it — never goes back, while a search goes back with the code execution that
-  ran it, since every server call is answered by `tool_use_id`), `saidIn`
+  ran it, since every server call is answered by `tool_use_id`, and so does a
+  result whose call is in an earlier reply — a hosted tool called beside one of
+  ours answers at the start of the next one), `saidIn`
   (words join with nothing across a hand-over, since the next model continues
   the sentence), `callsIn` (only the answering model's calls run),
   `replyCostUsd` (each attempt at its own model's rates off
@@ -816,8 +821,8 @@ domains — update them in the same change.
   paragraph and a release of both apps. `permission` is checked when the tool
   runs, so a member whose role cannot hand a job over gets a sentence the model
   reads out rather than a capability silently absent.
-  **The agents' model list is its own** (`AGENT_MODELS` — Fable 5.2, Opus 5.5,
-  Sonnet 5.5 and Haiku 5.5 on Anthropic, GPT-6.3 Astra, GPT-6.2 Sol, GPT-6.1
+  **The agents' model list is its own** (`AGENT_MODELS` — Fable 5.2, Opus 5.6,
+  Sonnet 5.6 and Haiku 5.5 on Anthropic, GPT-6.3 Astra, GPT-6.2 Sol, GPT-6.1
   Terra and GPT-6 Luna on OpenAI: the same four rungs on both), and the
   mapper's list stays strong-only: a descriptor is
   cached against a device model and shapes every unit of it for ever, while a
@@ -825,7 +830,7 @@ domains — update them in the same change.
   poor. **Reading where a room picture's devices stand is on neither list**
   (`LOCATOR_MODELS`, `room-pictures/store.ts`'s `homeLocator`): each vendor's
   middle rung on the home's key, GPT-6.1 Terra first — OpenAI drew the picture,
-  so its key has just answered — and Sonnet 5.5 only when that reading fails,
+  so its key has just answered — and Sonnet 5.6 only when that reading fails,
   whatever recognition runs on, since a misplaced point is one drag from right
   and is never read over once a person has placed it, and the drawing is
   answered only once its devices are read.
@@ -835,7 +840,7 @@ domains — update them in the same change.
   setting says both things and they cannot disagree, and an app's picker writes
   a model id whatever vendor it is on. **And resolution is key-aware**, which is
   the half a list-only version gets wrong: a home that has only ever had an
-  OpenAI key still has `claude-opus-5-5` stored, because it is the default and
+  OpenAI key still has `claude-opus-5-6` stored, because it is the default and
   nobody chose it, so resolving on the offered list alone points every
   conversation at a vendor the hub cannot authenticate to and answers
   `ai_not_configured` on a home that is configured. A stored choice counts while
@@ -1180,10 +1185,9 @@ domains — update them in the same change.
   subsystem writes a request body anywhere else —
   `ai_runs` holds no text and chats record no `ai_run_exchanges`, and a suite
   searches all three tables for the base64. **The provider history is the one
-  place a photo outlives its round, and it cannot be edited**: Fable 5.2 binds
-  each thinking block to everything ahead of it — on every key, where Fable 5.1,
-  Opus 5.5 and Sonnet 5.5 check only keys opened from 31 August 2026 — so
-  cutting an image block out of the middle is a conversation the API refuses. So once a round that
+  place a photo outlives its round, and it cannot be edited**: Fable 5.2,
+  Opus 5.6 and Sonnet 5.6 bind each thinking block to everything ahead of it and
+  check it on every key, so cutting an image block out of the middle is a conversation the API refuses. So once a round that
   carried a photo ends — success or failure, in the chain, before the next
   queued turn — `rebase` banks the spend, opens a fresh conversation on the
   same model and primes it with the record of every settled row. **Whether or

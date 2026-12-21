@@ -39,7 +39,8 @@
  *
  * **Succession.** A stored choice counts only while the model it names is still
  * *offered*; otherwise the hub runs the first model along its successor chain
- * that is — Opus 5 → Opus 5.5, Sonnet 5 → Sonnet 5.5, Fable 5.1 → Fable 5.2,
+ * that is — Opus 5 → Opus 5.5 → Opus 5.6, Sonnet 5 → Sonnet 5.5 → Sonnet 5.6,
+ * Fable 5.1 → Fable 5.2,
  * GPT-5.6 Sol → GPT-6 Sol → GPT-6.1 Sol → GPT-6.2 Sol, GPT-6 Astra → GPT-6.2
  * Astra, GPT-5.6 Terra → GPT-6.1 Terra — and only where there is no such
  * model, the vendor's default. Four rules.
@@ -56,9 +57,9 @@
  *    somebody made — they pasted that vendor's key — and the retired id was
  *    not; succession changes the model and never whose key pays for it.
  *  - **A row names the model that replaced *it*, not the newest one.** Opus 4.8
- *    points at Opus 5, which points at Opus 5.5; the walk follows the chain. So
- *    retiring a model is an edit to its own row only, and nothing already
- *    written has to be revisited.
+ *    points at Opus 5, which points at Opus 5.5 and so on; the walk follows
+ *    the chain. So retiring a model is an edit to its own row only, and nothing
+ *    already written has to be revisited.
  *  - **A tier keeps its tier.** The model that replaced a Sonnet is the next
  *    Sonnet, and a Terra's the next Terra, because somebody who chose the
  *    quicker, cheaper rung chose the rung. Only while a vendor has nothing on
@@ -67,7 +68,8 @@
  *    rung does.
  *
  * Prices are list prices in USD per million tokens, from each vendor's model
- * pages (checked 9 October 2026; GPT-6.2 on 27 November). They move rarely, and the caps they feed are
+ * pages (checked 9 October 2026; GPT-6.2 on 27 November, and Opus 5.6 and
+ * Sonnet 5.6 on 21 December). They move rarely, and the caps they feed are
  * a safety rail rather than an invoice — `status.lastRun.costUsd` is an
  * estimate and says so.
  */
@@ -81,8 +83,8 @@ export interface ModelPricing {
   readonly outputPerMTok: number;
   /**
    * What a cached read costs, as a fraction of the input rate, where this model
-   * is billed differently from the usual tenth. Opus 5.5, Sonnet 5.5, GPT-6.2
-   * Astra, GPT-6.2 Sol, GPT-6.1 Sol and GPT-6.1 Terra read at a twentieth and
+   * is billed differently from the usual tenth. Opus and Sonnet 5.5
+   * and 5.6, GPT-6.2 Astra, GPT-6.2 Sol, GPT-6.1 Sol and GPT-6.1 Terra read at a twentieth and
    * Fable 5.1 and 5.2 at a fortieth, and pricing them at a tenth would overstate every long
    * conversation on them.
    */
@@ -115,7 +117,7 @@ const GPT_6_LONG_PROMPT = { aboveTokens: 272_000, inputMultiplier: 2, outputMult
 /** One entry in the picker an app draws. The hub owns the wording. */
 export interface ModelChoice {
   readonly id: string;
-  /** What a person sees — "Opus 5.5", not `claude-opus-5-5`. */
+  /** What a person sees — "Opus 5.6", not `claude-opus-5-6`. */
   readonly label: string;
   /**
    * One line under it, phrased as a definition rather than a promise — and
@@ -165,7 +167,7 @@ interface KnownModel {
  * half that price, and the quickest and cheapest. One vocabulary for every
  * vendor, so a model on one vendor's list can be read across to the other's.
  *
- * **A tier is the vendor's rung, not a price band**: Opus 5.5 and GPT-6.2 Sol
+ * **A tier is the vendor's rung, not a price band**: Opus 5.6 and GPT-6.2 Sol
  * are both `main` though Opus costs twice as much, because each is the model
  * its vendor recommends for this kind of work. The price is the tie-break
  * within a tier, never the other way round.
@@ -184,14 +186,14 @@ const MODELS: Readonly<Record<AiProvider, Readonly<Record<string, KnownModel>>>>
   anthropic: {
     // $8/$40, with a cached read at a fortieth ($0.20) and a write at the usual
     // 1.25× (list prices, checked 11 November 2026). It refuses a forced
-    // `tool_choice` — which no loop here sends — and, like Opus 5.5,
+    // `tool_choice` — which no loop here sends — and, like Opus 5.6,
     // `temperature` and a prefilled reply, and it binds each thinking block to
     // everything ahead of it, so a conversation may only ever be appended to,
     // which every loop here already does. Fable 5.1 checked that binding only
     // on accounts opened from 31 August 2026; this one checks it on **every**
     // key, so an edit to an earlier turn is a 400 on old accounts too, and the
-    // append-only rule is no longer one only some homes depend on. No model
-    // released before it reads its thinking blocks — Fable 5.1 and the
+    // append-only rule is no longer one only some homes depend on. Of the
+    // models here only Opus 5.6 also reads its thinking blocks — Fable 5.1 and the
     // refusal fallback's Opus 5 and Opus 4.8 included — so a round another
     // Claude finishes runs without them: the API drops them unbilled, and
     // nothing here strips them. It can also decline with
@@ -215,13 +217,38 @@ const MODELS: Readonly<Record<AiProvider, Readonly<Record<string, KnownModel>>>>
       price: { inputPerMTok: 10, outputPerMTok: 50, cacheReadMultiplier: 0.025 },
       successor: 'claude-fable-5-2',
     },
+    // Opus 5.5's price exactly, cached reads included: $4/$20, a read at a
+    // twentieth ($0.20) and a write at the usual 1.25× (list prices, checked
+    // 21 December 2026). It takes the same requests, and four things about it
+    // reach this hub. The history check Fable 5.2 runs on every key it runs on
+    // every key too, so the append-only rule now holds for every home on the
+    // default. No Claude released before it reads its thinking blocks, so a
+    // round the refusal fallback finishes runs without them, as Fable 5.2's
+    // does. With `display: 'summarized'` a reasoning summary arrives whole
+    // once its thinking block ends, behind empty deltas that only hold the
+    // connection open (`chat/anthropic-transport.ts` drops them). And it calls
+    // a hosted tool and one of ours in the same turn more often, which leaves
+    // the hosted tool's result to open the *next* reply
+    // (`anthropic-fallback.ts`'s `echoed`).
+    // **Anthropic keeps its requests for 30 days**, as it does Fable 5.2's:
+    // the ordinary terms for an API key, but one from an organisation with a
+    // zero-retention agreement is refused with a 400. Sonnet 5.6 has no such
+    // condition.
+    'claude-opus-5-6': {
+      label: 'Opus 5.6',
+      price: { inputPerMTok: 4, outputPerMTok: 20, cacheReadMultiplier: 0.05 },
+      images: true,
+      tier: 'main',
+    },
+    // Still served, and replaced in the picker by Opus 5.6, which is the same
+    // price and stronger, so nothing a home chose is lost by moving.
     'claude-opus-5-5': {
       label: 'Opus 5.5',
       // A twentieth of the input rate for a cached read, where every model
       // before it billed a tenth.
       price: { inputPerMTok: 4, outputPerMTok: 20, cacheReadMultiplier: 0.05 },
       images: true,
-      tier: 'main',
+      successor: 'claude-opus-5-6',
     },
     'claude-opus-5': {
       label: 'Opus 5',
@@ -243,13 +270,24 @@ const MODELS: Readonly<Record<AiProvider, Readonly<Record<string, KnownModel>>>>
       price: { inputPerMTok: 5, outputPerMTok: 25 },
       successor: 'claude-opus-4-7',
     },
+    // Sonnet 5.5's price exactly, cached reads included (list prices, checked
+    // 21 December 2026), and everything Opus 5.6's row says about its requests
+    // but the retention. Its effort defaults to `medium` where Sonnet 5.5's was
+    // `high`; every request here names its own.
+    'claude-sonnet-5-6': {
+      label: 'Sonnet 5.6',
+      price: { inputPerMTok: 2, outputPerMTok: 10, cacheReadMultiplier: 0.05 },
+      images: true,
+      tier: 'quick',
+    },
     // Sonnet 5's price, with Opus 5.5's twentieth for a cached read: $0.10,
-    // where Sonnet 5 reads at the usual tenth ($0.20).
+    // where Sonnet 5 reads at the usual tenth ($0.20). Still served, and
+    // replaced in the picker by Sonnet 5.6 at the same price.
     'claude-sonnet-5-5': {
       label: 'Sonnet 5.5',
       price: { inputPerMTok: 2, outputPerMTok: 10, cacheReadMultiplier: 0.05 },
       images: true,
-      tier: 'quick',
+      successor: 'claude-sonnet-5-6',
     },
     'claude-sonnet-5': {
       label: 'Sonnet 5',
@@ -352,7 +390,7 @@ const MODELS: Readonly<Record<AiProvider, Readonly<Record<string, KnownModel>>>>
     // below GPT-6.2 Sol, at half its price. It takes what Sol takes: the Responses API with
     // function tools, images, and `reasoning.effort` low, medium and high (it
     // accepts `none` as well, which nothing here sends). Offered to the agents
-    // only, as Sonnet 5.5 is: recognition never offers a tier cheaper than its
+    // only, as Sonnet 5.6 is: recognition never offers a tier cheaper than its
     // default.
     'gpt-6.1-terra': {
       label: 'GPT-6.1 Terra',
@@ -392,7 +430,7 @@ const MODELS: Readonly<Record<AiProvider, Readonly<Record<string, KnownModel>>>>
       successor: 'gpt-6-sol',
     },
     // Back on its own tier now that the tier is back: GPT-6.1 Terra is the
-    // Terra after it, the way Sonnet 4.6 walks to Sonnet 5.5 and never to Opus.
+    // Terra after it, the way Sonnet 4.6 walks to Sonnet 5.6 and never to Opus.
     // It went to GPT-6 Sol while GPT-6 had no Terra. Recognition offers no
     // Terra, so a recognition setting naming it walks off the end of the chain
     // and runs that list's default, GPT-6.2 Sol — where it already ran.
@@ -440,7 +478,7 @@ function knownModel(provider: AiProvider, id: string): KnownModel | undefined {
  * argument is about *cheaper* models, and it is the invariant the tests keep;
  * a *more* thorough one costs more on a job that runs a handful of times in a
  * hub's life, which is a choice a home can make. So each vendor offers two —
- * Opus 5.5 by default with Fable 5.2 above it, GPT-6.2 Sol by default with
+ * Opus 5.6 by default with Fable 5.2 above it, GPT-6.2 Sol by default with
  * Astra above it — and Sonnet, Haiku and Luna are on neither list.
  *
  * Each named by an **explicit** id, never an alias: an alias is the vendor's to
@@ -451,10 +489,10 @@ export const PROVIDER_MODELS: Readonly<
   Record<AiProvider, { readonly default: string; readonly choices: readonly ModelChoice[] }>
 > = {
   anthropic: {
-    default: 'claude-opus-5-5',
+    default: 'claude-opus-5-6',
     choices: [
       offer('anthropic', 'claude-fable-5-2', 'Anthropic’s most thorough, at twice Opus’s price.'),
-      offer('anthropic', 'claude-opus-5-5', 'Thorough, at half Fable’s price.', true),
+      offer('anthropic', 'claude-opus-5-6', 'Thorough, at half Fable’s price.', true),
     ],
   },
   openai: {
@@ -474,7 +512,7 @@ export const PROVIDER_MODELS: Readonly<
  * rounds, it is read the moment it is written, and a reply somebody does not
  * like is answered with another message — so what a model costs per round is a
  * real trade a home can make, and both halves of it are visible. So the cheaper
- * tiers are offered here: Sonnet 5.5 at half Opus 5.5's price and Haiku 5.5 at
+ * tiers are offered here: Sonnet 5.6 at half Opus 5.6's price and Haiku 5.5 at
  * a fortieth of it, GPT-6.1 Terra at half Sol's and GPT-6 Luna at a twentieth
  * of it — four rungs a vendor, the same ladder on both (`AgentTier`, which
  * `agentCounterpart` reads across) — with the dearest of each vendor's above
@@ -493,11 +531,11 @@ export const AGENT_MODELS: Readonly<
   Record<AiProvider, { readonly default: string; readonly choices: readonly ModelChoice[] }>
 > = {
   anthropic: {
-    default: 'claude-opus-5-5',
+    default: 'claude-opus-5-6',
     choices: [
       offer('anthropic', 'claude-fable-5-2', 'Anthropic’s most capable, at twice Opus’s price.'),
-      offer('anthropic', 'claude-opus-5-5', 'Best when it has to work things out, at half Fable’s price.', true),
-      offer('anthropic', 'claude-sonnet-5-5', 'Quicker, and half the price of Opus 5.5.'),
+      offer('anthropic', 'claude-opus-5-6', 'Best when it has to work things out, at half Fable’s price.', true),
+      offer('anthropic', 'claude-sonnet-5-6', 'Quicker, and half the price of Opus 5.6.'),
       offer('anthropic', 'claude-haiku-5-5', 'The quickest and cheapest Claude. Fine for simple requests.'),
     ],
   },
@@ -517,13 +555,13 @@ export const AGENT_MODELS: Readonly<
  * vendor's: the same tier, and among several there the nearest in price.
  *
  * It is what a failed round is offered on the other vendor (`chat/failure.ts`):
- * a chat somebody put on GPT-6.1 Terra is answered again by Sonnet 5.5, never
- * by Opus 5.5 a tier above it at four times Terra's price, and a question sent
+ * a chat somebody put on GPT-6.1 Terra is answered again by Sonnet 5.6, never
+ * by Opus 5.6 a tier above it at four times Terra's price, and a question sent
  * to Fable 5.2 is not answered again by the other vendor's everyday model.
  *
  * **Written so that a new model needs nothing here.** The tier is on the
  * model's own row in `MODELS`, so adding Opus 6 is its row and its line in
- * `AGENT_MODELS`, as it always was, and retiring Opus 5.5 is its `successor`
+ * `AGENT_MODELS`, as it always was, and retiring Opus 5.6 is its `successor`
  * — a model no longer offered is read as the one that replaced it, which keeps
  * its tier. Two models offered on one tier while a vendor moves between them
  * are both candidates, and the nearer in price is chosen; a tier one vendor has
@@ -656,7 +694,7 @@ export const TITLE_MODELS: Readonly<Record<AiProvider, string>> = {
  * a picture, and costs less than anything recognition offers.
  */
 export const LOCATOR_MODELS: Readonly<Record<AiProvider, string>> = {
-  anthropic: known('anthropic', 'claude-sonnet-5-5'),
+  anthropic: known('anthropic', 'claude-sonnet-5-6'),
   openai: known('openai', 'gpt-6.1-terra'),
 };
 
@@ -668,8 +706,8 @@ function known(provider: AiProvider, id: string): string {
 /**
  * The first model along `stored`'s succession chain that `choices` offers, or
  * `null` when the chain runs out first — an id this vendor never had, or one
- * whose successors are all off this list (Sonnet 4.6 → Sonnet 5 → Sonnet 5.5,
- * which only the agents offer).
+ * whose successors are all off this list (Sonnet 4.6 → Sonnet 5 → Sonnet 5.5 →
+ * Sonnet 5.6, which only the agents offer).
  *
  * Bounded, so a row edited into a cycle ends the walk rather than the process.
  */
@@ -728,7 +766,7 @@ export interface UsableProviders {
  * its succession chain that is still offered, or that vendor's default.
  *
  * **The key is the half without which the setting is a trap.** A home that has
- * only ever had an OpenAI key still has `claude-opus-5-5` stored — it is the
+ * only ever had an OpenAI key still has `claude-opus-5-6` stored — it is the
  * default, and nobody chose it — so resolving on the offered list alone would
  * point every conversation at a vendor the hub cannot authenticate to, and
  * answer `ai_not_configured` on a home that is configured. So a stored choice

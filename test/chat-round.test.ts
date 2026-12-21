@@ -112,7 +112,7 @@ function standIn(play: { script?: Script }) {
     play.script !== undefined ? play.script(text, context) : { kind: 'said', text: 'Done.' };
   return {
     provider: 'anthropic',
-    modelId: 'claude-opus-5-5',
+    modelId: 'claude-opus-5-6',
     effort: 'medium' as const,
     awaitingAnswer: () => false,
     costUsd: () => 0,

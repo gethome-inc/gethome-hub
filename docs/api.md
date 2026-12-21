@@ -2155,7 +2155,7 @@ always did.
 ```json
 {
   "message": "what is this, and can it be dimmed?",
-  "model": "claude-sonnet-5-5",
+  "model": "claude-sonnet-5-6",
   "effort": "low",
   "attachments": [
     { "type": "image", "mediaType": "image/jpeg", "data": "<base64>",
@@ -2359,7 +2359,7 @@ what can be done about it:
 ```json
 {
   "failure":  { "provider": "openai", "model": "gpt-6.2-sol", "kind": "billing", "messageId": "…" },
-  "switchTo": { "model": "claude-opus-5-5", "label": "Opus 5.5", "provider": "anthropic" }
+  "switchTo": { "model": "claude-opus-5-6", "label": "Opus 5.6", "provider": "anthropic" }
 }
 ```
 
@@ -2378,7 +2378,7 @@ what can be done about it:
 - **`switchTo`** is the **other vendor's** agent model **on the tier the
   failed one was on** — the most capable, the recommended, the quicker one at
   half its price, the quickest: GPT-6.3 Astra and Fable 5.2, GPT-6.2 Sol and
-  Opus 5.5, GPT-6.1 Terra and Sonnet 5.5, GPT-6 Luna and Haiku 5.5, each
+  Opus 5.6, GPT-6.1 Terra and Sonnet 5.6, GPT-6 Luna and Haiku 5.5, each
   offered for the other — so a chat put on the cheaper model is not answered
   again at four times its price. Where the other vendor offers two models on
   that tier the nearer in price is offered, and where it offers none the
@@ -2458,16 +2458,16 @@ the second provider reads exactly what it read before — plus a per-provider ha
 {
   "provider": "anthropic", "model": "claude-opus-5", "hasKey": true,
   "enabled": true, "legacySubscriptionToken": false,
-  "status": { "lastRun": { "at": "…", "ok": true, "costUsd": 0.33, "model": "claude-opus-5-5" } },
+  "status": { "lastRun": { "at": "…", "ok": true, "costUsd": 0.33, "model": "claude-opus-5-6" } },
 
   "anthropic": { "hasKey": true,  "model": "claude-opus-5" },
   "openai":    { "hasKey": true,  "model": null },
   "mappingChoosable": true,
 
   "providers": {
-    "anthropic": { "hasKey": true, "model": "claude-opus-5-5",
+    "anthropic": { "hasKey": true, "model": "claude-opus-5-6",
                    "models": [ { "id": "claude-fable-5-2", "label": "Fable 5.2", … },
-                               { "id": "claude-opus-5-5", "label": "Opus 5.5",
+                               { "id": "claude-opus-5-6", "label": "Opus 5.6",
                                  "note": "Thorough, at half Fable’s price.",
                                  "recommended": true } ] },
     "openai":    { "hasKey": true, "model": "gpt-6.2-sol",
@@ -2475,16 +2475,16 @@ the second provider reads exactly what it read before — plus a per-provider ha
                                { "id": "gpt-6.2-sol", "label": "GPT-6.2 Sol", …, "recommended": true } ] }
   },
   "mapping":   { "provider": "anthropic", "choosable": true, "enabled": true },
-  "assistant": { "model": "claude-opus-5-5", "provider": "anthropic", "choosable": true,
+  "assistant": { "model": "claude-opus-5-6", "provider": "anthropic", "choosable": true,
                  "models": [ { "id": "claude-fable-5-2", "label": "Fable 5.2", … },
-                             { "id": "claude-opus-5-5", "label": "Opus 5.5",
+                             { "id": "claude-opus-5-6", "label": "Opus 5.6",
                                "note": "Best when it has to work things out, …", "recommended": true },
-                             { "id": "claude-sonnet-5-5", "label": "Sonnet 5.5",
-                               "note": "Quicker, and half the price of Opus 5.5." },
+                             { "id": "claude-sonnet-5-6", "label": "Sonnet 5.6",
+                               "note": "Quicker, and half the price of Opus 5.6." },
                              { "id": "claude-haiku-5-5", "label": "Haiku 5.5", … } ],
                  "choices": { "anthropic": [ { "id": "claude-fable-5-2", … },
-                                             { "id": "claude-opus-5-5", … },
-                                             { "id": "claude-sonnet-5-5", … },
+                                             { "id": "claude-opus-5-6", … },
+                                             { "id": "claude-sonnet-5-6", … },
                                              { "id": "claude-haiku-5-5", … } ],
                               "openai":    [ { "id": "gpt-6.3-astra", "label": "GPT-6.3 Astra", … },
                                              { "id": "gpt-6.2-sol", "label": "GPT-6.2 Sol", … },
@@ -2536,7 +2536,7 @@ descriptors the hub had to reject and one that named `custom` as an outlet's
 primary capability — a paid run whose result was a tile with no control on it,
 cached against the device *model* for ever. That argument is about *cheaper*
 models, so OpenAI offers GPT-6.3 Astra above GPT-6.2 Sol (the default) and
-Anthropic offers Fable 5.2 above Opus 5.5 (the default). Writing it is
+Anthropic offers Fable 5.2 above Opus 5.6 (the default). Writing it is
 `anthropicModel` / `openaiModel`, with `mappingProvider` beside it when the
 vendor changes too — one `PATCH` carries both, and the hub writes the models
 before the vendor so neither half is refused for the other. Send the vendor only
@@ -2545,7 +2545,7 @@ adding a second key later no longer moves recognition to the default vendor.
 
 **`model` is what will run, not what is stored — and a retired model is
 succeeded.** Every model the hub has known carries the model that replaced it
-(Opus 5 → Opus 5.5; Sonnet 5 → Sonnet 5.5; Fable 5.1 → Fable 5.2; GPT-5.6 Sol
+(Opus 5 → Opus 5.5 → Opus 5.6; Sonnet 5 → Sonnet 5.5 → Sonnet 5.6; Fable 5.1 → Fable 5.2; GPT-5.6 Sol
 and the `gpt-5.6` alias
 → GPT-6 Sol → GPT-6.1 Sol → GPT-6.2 Sol; GPT-6 Astra → GPT-6.2 Astra → GPT-6.3
 Astra; GPT-5.6
@@ -2568,7 +2568,7 @@ they are offered a different list.** Those two answer "which model answers in
 the assistant" and "which model writes the home's rules", and the lists differ
 because the trades do. A conversation is many small rounds, read the moment they
 arrive and answered with another message when the reply is poor — so what a
-round costs is a real choice, and those lists add the cheaper tiers (Sonnet 5.5
+round costs is a real choice, and those lists add the cheaper tiers (Sonnet 5.6
 and Haiku 5.5, GPT-6.1 Terra and GPT-6 Luna). Write them with
 `PATCH /settings/ai {assistantModel}` and `{automationsModel}`; `null` clears
 either back to the default. As above, both
@@ -2616,7 +2616,7 @@ one column says both things — a provider picker writes that provider's default
 model id. A second stored field would be a second thing to disagree with the
 first. **And the resolution is key-aware**, which is the half a list-only
 version gets wrong: a home that has only ever had an OpenAI key still has
-`claude-opus-5-5` stored — it is the default and nobody chose it — so a stored
+`claude-opus-5-6` stored — it is the default and nobody chose it — so a stored
 choice counts only while its provider has a usable key, and otherwise falls back
 to the provider that does, at that provider's default. A stored Anthropic
 *subscription token* is not a usable key here, since the loops authenticate with
@@ -2764,7 +2764,7 @@ it is drawn (`source: "seen"`), on what it works where it is a plug, and where
 it would plausibly be otherwise (`"guessed"`). **OpenAI's GPT-6.1 Terra is
 asked first**, on the home's OpenAI key: OpenAI drew the picture, so its key
 has just answered, and the picture goes back to the vendor that already has the
-photos. **Anthropic's Sonnet 5.5 is asked only when that reading fails** and
+photos. **Anthropic's Sonnet 5.6 is asked only when that reading fails** and
 the home has an Anthropic key it can use. Each is its vendor's middle rung,
 whatever recognition runs on: a point in the wrong place is one drag from
 right, and the drawing is answered only once its devices are read, so a quicker

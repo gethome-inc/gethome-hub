@@ -277,7 +277,7 @@ The secret is encrypted with the hub's local AES-256-GCM secret, stored in
 the hub's database, never returned by any API, and used only to run the
 mapping agent.
 
-**Model.** Default **`claude-opus-5-5`** (Opus 5.5) on Anthropic, with
+**Model.** Default **`claude-opus-5-6`** (Opus 5.6) on Anthropic, with
 **`claude-fable-5-2`** (Fable 5.2) offered above it, and **`gpt-6.2-sol`** (GPT-6.2 Sol) on
 OpenAI, with **`gpt-6.3-astra`** (GPT-6.3 Astra) offered above Sol — every one pinned as an
 explicit id rather than a floating alias, so no vendor can re-point what a home
@@ -286,10 +286,16 @@ string (`src/ai/models.ts`), because the research tools have model floors —
 Anthropic's `_20260209` tools only exist on Opus 4.6+ and Sonnet 4.6+, so
 pointing the hub at Haiku 4.5 or a 4.5-era model would not degrade the run, it
 would 400 it. The allowlist is every model this hub has ever run: Fable 5.2
-and 5.1, Opus 5.5, 5, 4.8, 4.7 and 4.6, Sonnet 5.5, 5 and 4.6, Haiku 5.5, GPT-6.3 Astra,
+and 5.1, Opus 5.6, 5.5, 5, 4.8, 4.7 and 4.6, Sonnet 5.6, 5.5, 5 and 4.6, Haiku 5.5, GPT-6.3 Astra,
 GPT-6.2 Astra and Sol, GPT-6.1 Sol and Terra, GPT-6 Astra, Sol and Luna, GPT-5.6 Sol and Terra, and `gpt-5.6` —
 the bare OpenAI alias, accepted because a hub that stored it must not be told its setting
 is invalid, but never offered as a choice.
+
+**Opus 5.6 and Fable 5.2 need Anthropic's 30-day data retention**, which is the
+ordinary arrangement for an API key. A key from an organisation with a
+zero-retention agreement is refused both with a 400, so a home on one runs its
+agents on Sonnet 5.6, which has no such condition, and its device recognition on
+OpenAI.
 
 **The apps do not ship that list.** `GET /settings/ai` carries
 `providers.<name>.models` — id, label, one-line note, one `recommended` — and
@@ -308,7 +314,7 @@ a way that is easy to underestimate, because the descriptor is cached per device
 somebody notices and remaps. Saving a few cents on a job that runs a handful of
 times in a hub's life is the wrong trade for that. That argument is about
 *cheaper* models and says nothing against a more thorough one, so Anthropic's
-list is Opus 5.5 with Fable 5.2 above it and OpenAI's is GPT-6.2 Sol with GPT-6.3
+list is Opus 5.6 with Fable 5.2 above it and OpenAI's is GPT-6.2 Sol with GPT-6.3
 Astra above it, while Sonnet, Haiku, Terra and Luna — all offered to the agents — are
 on neither vendor's recognition list.
 
@@ -317,7 +323,7 @@ succeeded** (`effectiveModel`). Retiring a model otherwise leaves the homes
 that had chosen it as the only homes still running it — exactly the homes the
 retirement is for — and silently, since nothing on any screen would have
 changed. So every model the hub has known names the model that replaced it
-(Opus 5 → Opus 5.5; Sonnet 5 → Sonnet 5.5; Fable 5.1 → Fable 5.2; GPT-5.6 Sol
+(Opus 5 → Opus 5.5 → Opus 5.6; Sonnet 5 → Sonnet 5.5 → Sonnet 5.6; Fable 5.1 → Fable 5.2; GPT-5.6 Sol
 and the alias → GPT-6 Sol → GPT-6.1 Sol → GPT-6.2 Sol; GPT-6 Astra → GPT-6.2 Astra →
 GPT-6.3 Astra;
 GPT-5.6 Terra → GPT-6.1 Terra), a run is given the first model along that
@@ -340,8 +346,8 @@ the one nobody can judge.
 
 **Cost.** A typical adaptation run costs cents, bounded by the per-run cap.
 Neither API reports what a run cost, so the hub prices its own token usage
-against list prices (input, output, cache reads at 0.1× — 0.05× on Opus 5.5,
-Sonnet 5.5, GPT-6.3 Astra, GPT-6.2 Astra and Sol and GPT-6.1 Sol and Terra, and 0.025× on Fable 5.1 and 5.2, each of which says so on its
+against list prices (input, output, cache reads at 0.1× — 0.05× on Opus and
+Sonnet 5.5 and 5.6, GPT-6.3 Astra, GPT-6.2 Astra and Sol and GPT-6.1 Sol and Terra, and 0.025× on Fable 5.1 and 5.2, each of which says so on its
 own row — cache writes at 1.25×, web searches at $10/1000) and
 `status.lastRun.costUsd` is an **estimate**. **It is priced one request at a
 time and then added up**, never from a run's token totals: GPT-6 bills a prompt

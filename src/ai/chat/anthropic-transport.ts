@@ -46,7 +46,9 @@ import type { ChatImage } from './chat-runtime.js';
  *
  * `display: 'summarized'` on purpose: the default on these models is
  * `omitted`, which streams empty thinking blocks — right for a job nobody
- * watches, and a silent minute in a chat.
+ * watches, and a silent minute in a chat. **On Opus 5.6 and Sonnet 5.6 a
+ * summary still arrives late**: whole, once its thinking block ends, behind
+ * empty deltas about once a second that only keep the connection open.
  *
  * `budget_tokens` is deliberately absent: it is a 400 on every model either
  * agent may run, and adaptive thinking is the only correct form.
@@ -279,6 +281,11 @@ export function createAnthropicTransport(options: ChatTransportOptions): ChatTra
           // request asks for `display: 'summarized'` — which is exactly the
           // silence it exists to fill.
           stream.on('thinking', (delta) => {
+            // A keepalive, not reasoning: passed on, it would be a frame a
+            // second to every open chat page with nothing in it. It also
+            // means a round stopped inside a thinking block is priced without
+            // that block: nothing in the stream says how long it was.
+            if (delta.length === 0) return;
             thought += delta.length;
             context?.onThinking?.(delta);
           });
