@@ -916,7 +916,20 @@ domains — update them in the same change.
   the phone wrote the person's sentence itself **and** sent it as a message. The
   one cost is that a sideband is sent copies of both directions of audio with no
   way to decline, so `frameType` reads the type off a bounded prefix and drops
-  audio before parsing. **And a superseded answer is told apart on the
+  audio before parsing. **A drop is not the end of the session**: the phone's
+  audio is on its own connection, so a sideband that went quiet left the voice
+  saying "one moment" to nobody. An unexpected close reattaches on a short
+  backoff, each attach replays the last three seconds (`LIVE_REPLAY_MS`) so a
+  swallowed delegation comes back, `VoiceDelegation.replayed` reads each event
+  once (by `event_id`, else by a fragment's place on the clock), frames wait in
+  an outbox while the line is down, and the line is settled only once it ends
+  for good — `close()`, a 4xx attach, or the tries running out, with a
+  connection counting as a success only after it has held. **And an append is
+  bounded in estimated tokens as well as characters** (`token-estimate.ts`):
+  the 500-token cap was met at half of `LIVE_APPEND_CHARS` in Chinese, Japanese,
+  Korean or Thai, so an answer is cut at a sentence inside both, and a refusal
+  that happens anyway is sent again at half the budget rather than lost.
+  `docs/assistant.md` has both. **And a superseded answer is told apart on the
   session's own clock, never by counting fragments** — the rule that says
   whether the assistant's answer is *spoken* (`commentary`) or merely *known*
   (`thinking`). The model asks for help the moment it has understood, so the

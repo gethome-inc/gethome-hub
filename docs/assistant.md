@@ -794,20 +794,18 @@ question bare, and "Which one?" is not answerable in a room. The reply comes
 back through `askAloud` as another spoken turn and `say(…, 'auto')` already
 routes it to `answer`, so nothing else had to change.
 
-**Audio does not reach the sideband, and the claim that it did was read across
-from the wrong transport.** `session.input_audio.append` and
-`session.output_audio.delta` are **WebSocket only**; a WebRTC session carries
-its media on the negotiated track, so there is no JSON audio in existence for a
-sideband to be sent copies of — which makes the old "about a megabit a second,
-and that is the price of attaching" simply untrue of every session this hub
-opens. The two event names are still dropped on sight, because that costs one
-set lookup and the one session shape that *would* flood a sideband is the one a
-later change might reach for. `frameType`'s **bounded prefix** earns its place
-on the transcript deltas instead, which really do arrive several times a second
-and are mostly of no interest here; JSON promises no field order, so a frame
-whose `type` sits past the prefix falls through to a full parse. Every frame
-this API actually sends puts `type` first, and `test/voice-sideband.test.ts`
-pins both halves.
+**A sideband is sent the audio, and dropping it unparsed is what makes
+attaching affordable.** The server-side controls guide is explicit: a sideband
+"receives copies of input and output audio, including audio in the replay
+window", as base64 PCM16 at 24 kHz whatever the primary transport — about a
+megabit a second across both directions. (`session.input_audio.append` and
+`session.output_audio.delta` are marked "WebSocket only" in the reference
+because the WebSocket is the only *primary* transport that carries them; this
+page once read that as "never on a sideband", and it was wrong.)
+`frameType`'s **bounded prefix** reads the type and drops both before a parse;
+JSON promises no field order, so a frame whose `type` sits past the prefix
+falls through to a full parse. Every frame this API actually sends puts `type`
+first, and `test/voice-sideband.test.ts` pins both halves.
 
 **An answer is capped at 500 tokens, and the cap is set from the worst side.**
 The three append events take at most that much plain string and refuse anything
@@ -817,10 +815,53 @@ four characters to the token, which is English: Cyrillic runs closer to two, so
 a Russian home hit the cap at about half the length an English one did and the
 refusal landed on exactly the homes least likely to be testing this. Nine
 hundred is inside 500 tokens in either script and is still around fifteen
-seconds of speech — far more than a spoken answer should now be. A refusal that
-does happen is named as one: `error.client_event_id` correlates back to the
-append that failed, so the log says the session refused an answer rather than
-"the session reported an error".
+seconds of speech — far more than a spoken answer should now be. **But nine
+hundred was set from Cyrillic, and that was not the worst side.** Chinese,
+Japanese, Korean and Thai run at about a token a character or more, so nine
+hundred of them is nearly twice the cap, and an emoji is two or three tokens on
+its own. An append is held to `LIVE_APPEND_CHARS` *and* to a tenth under
+`LIVE_APPEND_TOKENS` as `src/ai/voice/token-estimate.ts` counts them —
+pessimistically, per code point by how far it sits from ASCII — and cut at the
+last whole sentence that fits, else at a word with an ellipsis, never inside a
+character. In Latin and Cyrillic the character bound binds first, as before.
+
+**A refusal that happens anyway is sent again shorter**, because the estimate is
+an estimate of somebody else's tokenizer and the answer has already been worked
+out — the lamp is already off. `error.client_event_id` correlates back to the
+append that failed; the whole answer is kept beside its id, and it is cut again
+at half the budget on the same delegation, down to about a hundred tokens,
+three tries at most. A refusal that names a field other than `content` (an
+unknown `delegation_id`, a session closing) is let go, since no shorter answer
+fixes it, and the log says which happened rather than "the session reported an
+error".
+
+**A dropped sideband attaches again, because the person is still talking.**
+The phone's audio is on its own connection, so when the hub's socket went — a
+blip on the home's uplink, a connection recycled at the far end — the voice
+carried on, the model asked for help, the notice reached nobody, and "one
+moment" was followed by nothing until the page was closed; the line had also
+been settled at whatever usage had arrived. Now an unexpected close reattaches
+on a short backoff (250 ms, then doubling to 4 s, eight tries, about twenty
+seconds — inside the minute the phone waits in silence), and the API is built
+for it: **each attach replays the last three seconds** (`LIVE_REPLAY_MS`) with
+their original `event_id`s, so a delegation the drop swallowed comes back and
+is answered. What the replay sends again is read once — by `event_id`, or for a
+transcript fragment with none by its place on the session clock — so the
+person's last words are not put in front of what they say next a second time,
+and a refusal is not retried twice. An answer that lands while the line is
+down waits for it (up to sixteen frames) rather than being dropped. A drop
+longer than the replay window may have lost a request for good, so the session
+is told quietly (`thinking` on no delegation) that one may not have gone
+through, for the model to ask again if it is still waiting. Three things end it
+for good, and only then is the line settled: `close()` (the session said
+`session.closed`, the conversation moved on, the hour's ceiling), a refused
+attach that will not change (a 4xx other than 408 and 429 — the session is
+gone, the key is no good), and running out of tries. A connection counts as a
+success only once it has held for ten seconds, so a session that accepts an
+attach and drops it at once cannot keep it looping. `test/voice-sideband.test.ts`
+drives all of it against a real socket on the machine running the suite
+(`VoiceSidebandOptions.url`), since a reattach is the one rule here a
+frame-by-frame harness cannot reach.
 
 The registry of attached sidebands is **module-level rather than a service
 threaded through `ApiDeps`**, and that is a trade rather than laziness: one hub
@@ -917,8 +958,12 @@ anything here could keep by itself — a transcript row holds up to 4,000
 characters, so a dozen long answers cleared twelve messages easily and had the
 session creation refused outright, which repeats on every attempt because the
 history that caused it has not changed. `LIVE_HISTORY_CHARS` is the second
-bound, in characters and set from the worse script for `LIVE_APPEND_CHARS`'s
-own reason, spent newest-first.
+bound, in characters and set from Cyrillic for `LIVE_APPEND_CHARS`'s own
+reason, and `LIVE_HISTORY_TOKENS` the third, in tokens estimated from the worst
+side (`src/ai/voice/token-estimate.ts`) — because Chinese, Japanese, Korean and
+Thai run at about a token a character, so six thousand of their characters was
+past the cap on its own. Both are spent newest-first, and in Latin or Cyrillic
+text the token bound never binds first.
 
 `beginVoice()` is still only an id and a mark: what it opens
 is a conversation nothing has said anything in yet, which is why `askAloud`

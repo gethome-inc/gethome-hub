@@ -103,20 +103,20 @@ export const LIVE_EVENTS = {
 /**
  * The two audio events, dropped before they are parsed.
  *
- * **They should never arrive, and the guard stays anyway.** The claim used to
- * be that a sideband is sent copies of both directions as base64 PCM16 — about
- * a megabit a second — and that dropping them off a bounded prefix was the one
- * thing that made attaching affordable on a Pi. That was read across from the
- * WebSocket transport and is wrong for every session this hub opens: the
- * reference marks `session.input_audio.append` and `session.output_audio.delta`
- * **WebSocket only**, and a WebRTC session carries its media on the negotiated
- * track, so there is no JSON audio in existence for a sideband to be copied.
+ * **A sideband is sent them, and this guard is what makes attaching
+ * affordable on a Pi.** The server-side controls guide says it in as many
+ * words: a sideband "receives copies of input and output audio, including
+ * audio in the replay window", as base64 PCM16 at 24 kHz whatever the primary
+ * transport — so a WebRTC session's media stays on its track *and* is
+ * reflected here as JSON, about a megabit a second across both directions.
+ * (The reference marks the two events "WebSocket only" because that is the
+ * only *primary* transport that carries them, which is what this comment once
+ * misread as "never on a sideband".)
  *
- * It is kept because it costs one set lookup against a string this code has
- * already got, and because the one session shape that *would* flood a sideband
- * is the one a later change might reach for. What it is not is a justification:
- * `frameType`'s prefix scan is worth having for the transcript deltas, which
- * are real, frequent and equally uninteresting most of the time.
+ * Every reattach replays the last `LIVE_REPLAY_MS` of them too, which is the
+ * one burst on this surface worth a bounded prefix scan rather than a parse.
+ * Neither carries an `event_id`, so dropping them first also keeps them out of
+ * `VoiceDelegation`'s replay bookkeeping.
  */
 export const LIVE_AUDIO_EVENTS: ReadonlySet<string> = new Set([
   'session.input_audio.append',
@@ -200,6 +200,24 @@ export const LIVE_HISTORY_CHARS = 6_000;
 export const LIVE_HISTORY_MESSAGE_CHARS = 1_200;
 
 /**
+ * The same two bounds in *estimated* tokens (`token-estimate.ts`), and both
+ * pairs have to hold.
+ *
+ * Characters alone were set from Cyrillic, and Cyrillic is not the worst
+ * script a home can speak: Chinese, Japanese, Korean and Thai run at about a
+ * token a character or more, so six thousand of them is past 8,192 tokens
+ * before any per-message overhead — and the refusal is `502
+ * voice_unavailable` on every attempt for that conversation, since the
+ * history that caused it is the same history next time. In Latin and Cyrillic
+ * text these never bind before the character bounds do, so nothing changes
+ * for a home that was already working.
+ */
+export const LIVE_HISTORY_TOKENS = 6_000;
+
+/** @see LIVE_HISTORY_TOKENS */
+export const LIVE_HISTORY_MESSAGE_TOKENS = 1_200;
+
+/**
  * How long one piece of context handed to a running session may be.
  *
  * The three append events take at most **500 tokens** of plain string, and an
@@ -215,10 +233,38 @@ export const LIVE_HISTORY_MESSAGE_CHARS = 1_200;
  * spoken answer should be, now that the backend is told it is being spoken to
  * (`assistantSystemPrompt`'s *SOMETIMES YOU ARE BEING SPOKEN TO*).
  *
- * Characters rather than tokens because nothing here counts tokens, and the
- * conservative direction is the one where a sentence is a little short.
+ * **Characters alone were not enough, and that was the bug.** Nine hundred
+ * was set from Cyrillic, which is not the worst script a home can speak:
+ * Chinese, Japanese, Korean and Thai run at about a token a character or more,
+ * so nine hundred of them is nearly twice the cap, and an emoji is two or
+ * three tokens on its own. So an append is held to this *and* to
+ * `LIVE_APPEND_TOKENS` as `token-estimate.ts` counts them — in Latin and
+ * Cyrillic text this bound is the one that binds, exactly as before — and a
+ * refusal that happens anyway is sent again shorter (`VoiceDelegation`),
+ * because an estimate is an estimate and the cost of being wrong is silence.
  */
 export const LIVE_APPEND_CHARS = 900;
+
+/**
+ * The API's own cap on one `session.*.append`, in tokens.
+ *
+ * Nothing here can count the live model's tokens, so this is the number an
+ * estimate is measured against rather than one anything is measured *in*;
+ * `VoiceDelegation` aims a tenth below it to leave the estimate room.
+ */
+export const LIVE_APPEND_TOKENS = 500;
+
+/**
+ * How much a sideband is sent again each time it attaches, in milliseconds.
+ *
+ * "Each time you attach, the sideband first replays events from the preceding
+ * 3 seconds, then continues with new events", with their original `event_id`
+ * — which is what makes reattaching after a drop worth doing (a delegation the
+ * drop swallowed arrives again) and what makes reading those events twice the
+ * thing to guard against (`VoiceDelegation`'s replay bookkeeping). A gap
+ * longer than this is one whose events are gone for good.
+ */
+export const LIVE_REPLAY_MS = 3_000;
 
 /**
  * How long one attached sideband may live, in seconds.

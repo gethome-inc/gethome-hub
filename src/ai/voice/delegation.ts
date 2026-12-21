@@ -1,5 +1,12 @@
 import type { Logger } from '../../logging.js';
-import { LIVE_APPEND_CHARS, LIVE_AUDIO_EVENTS, LIVE_EVENTS } from './live-wire.js';
+import {
+  LIVE_APPEND_CHARS,
+  LIVE_APPEND_TOKENS,
+  LIVE_AUDIO_EVENTS,
+  LIVE_EVENTS,
+  LIVE_REPLAY_MS,
+} from './live-wire.js';
+import { clipToBound } from './token-estimate.js';
 
 /**
  * What a live voice session's frames *mean*, with no connection in it.
@@ -21,10 +28,14 @@ import { LIVE_APPEND_CHARS, LIVE_AUDIO_EVENTS, LIVE_EVENTS } from './live-wire.j
  * - **What it cost.** `session.usage.updated` and `session.closed` carry the
  *   seconds OpenAI will bill, read here rather than measured by a stopwatch on
  *   a phone that may be force-quit.
- * - **Nothing about audio.** Media stays on the phone's WebRTC connection and
- *   never becomes JSON, so none of it reaches here; the audio event names are
- *   still dropped on sight as insurance, and this is explicitly not a place to
- *   send any.
+ * - **Nothing about audio.** The phone's WebRTC connection carries it; what a
+ *   sideband is sent is a reflected copy (`LIVE_AUDIO_EVENTS`), dropped on
+ *   sight, and this is explicitly not a place to send any.
+ *
+ * And one thing the socket hands it, because only the rules can answer it:
+ * **what a reattach replays.** Every attach is sent the last few seconds again
+ * with their original `event_id`s, so an event already read is dropped rather
+ * than read twice — a request spoken twice over, a refusal retried twice.
  */
 
 /** What answering a delegation needs from the hub, narrowed to two calls. */
@@ -55,6 +66,32 @@ const TYPE_SCAN_CHARS = 400;
 
 /** How many of our own append ids are kept, for correlating a refusal. */
 const APPENDS_REMEMBERED = 32;
+
+/**
+ * What one append is aimed at, in estimated tokens: a tenth under the API's
+ * cap, because the estimate is ours and the cap is theirs (`token-estimate.ts`).
+ */
+const APPEND_TOKEN_BUDGET = Math.floor(LIVE_APPEND_TOKENS * 0.9);
+
+/**
+ * Below this many estimated tokens a refused append is not sent again shorter.
+ *
+ * Each retry halves the budget, so this is also what bounds them: 450, 225,
+ * 112 and then nothing — three tries after the first, and by the last one the
+ * answer is a sentence or two, which is the most a refusal for *length* could
+ * still be about.
+ */
+const APPEND_RETRY_FLOOR_TOKENS = 60;
+
+/**
+ * How many events are remembered for telling a replay from news.
+ *
+ * Every attach replays `LIVE_REPLAY_MS` of events, and three seconds of a
+ * conversation is a few dozen transcript fragments in both directions with
+ * the rest besides. Ten times that is room for a burst nobody predicted, and
+ * still a few kilobytes of strings.
+ */
+const EVENTS_REMEMBERED = 512;
 
 /**
  * How long a delegation may go unanswered before the hub says so out loud.
@@ -149,6 +186,10 @@ export class VoiceDelegation {
   private askedUntil: number | undefined;
   private seconds: number | undefined;
   private spent = false;
+  /** Events already read, so a reattach's replay is not read twice. */
+  private readonly seen = new Set<string>();
+  /** Numbers our own appends, so two in one millisecond are still two ids. */
+  private sequence = 0;
 
   constructor(private readonly options: VoiceDelegationOptions) {}
 
@@ -169,6 +210,7 @@ export class VoiceDelegation {
     }
     const type = frame['type'];
     if (typeof type !== 'string' || LIVE_AUDIO_EVENTS.has(type)) return;
+    if (this.replayed(frame, type)) return;
 
     switch (type) {
       case LIVE_EVENTS.heard: {
@@ -227,19 +269,30 @@ export class VoiceDelegation {
       }
       case LIVE_EVENTS.error: {
         const error = frame['error'] as Record<string, unknown> | undefined;
-        // **A refused append is silence in a room, so it is named as one.**
+        // **A refused append is silence in a room, so it is named as one — and
+        // then, where a shorter one could pass, sent again.**
         // `error.client_event_id` is the API's own correlation back to the
         // command that failed, and the command that matters here is the one
-        // carrying an answer — an append over the 500-token cap is refused,
-        // the person hears nothing, and a line reading "the session reported
-        // an error" is the least useful possible way to find that out.
+        // carrying an answer: an append over the 500-token cap is refused and
+        // the person hears nothing. The clip is an estimate of somebody else's
+        // tokenizer, so being refused is possible however careful it is, and
+        // the answer has already been worked out — see `shorter`.
         const cause = error?.['client_event_id'];
-        const wasOurs = typeof cause === 'string' && this.appended.has(cause);
+        const refused = typeof cause === 'string' ? this.appended.get(cause) : undefined;
+        if (refused !== undefined && typeof cause === 'string') this.appended.delete(cause);
+        const again = refused !== undefined && this.shorter(refused, error);
         this.options.log.warn(
-          { detail: error?.['message'], code: error?.['code'], ...(wasOurs ? { cause } : {}) },
-          wasOurs
-            ? 'voice: the session refused an answer, so nothing was said'
-            : 'voice: the session reported an error',
+          {
+            detail: error?.['message'],
+            code: error?.['code'],
+            param: error?.['param'],
+            ...(refused !== undefined ? { cause } : {}),
+          },
+          again
+            ? 'voice: the session refused an answer, so it is being sent again shorter'
+            : refused !== undefined
+              ? 'voice: the session refused an answer, so nothing was said'
+              : 'voice: the session reported an error',
         );
         return;
       }
@@ -431,32 +484,121 @@ export class VoiceDelegation {
     this.send(superseded ? 'thinking' : 'commentary', delegationId, answer);
   }
 
-  private send(kind: 'commentary' | 'thinking', delegationId: string, content: string): void {
-    const eventId = `${kind}_${this.claimed.size}_${Date.now()}`;
-    this.remember(eventId);
+  /**
+   * Put one append on the wire, held inside what one append may carry.
+   *
+   * **Two bounds, and the token one is the reason there are two.** Characters
+   * were set from Cyrillic, and a Chinese, Japanese, Korean or Thai answer
+   * reached the 500-token cap at about half of them — refused, and silent.
+   * `clipToBound` holds it to `LIVE_APPEND_CHARS` *and* to a token budget
+   * estimated from the worst side, and cuts at a sentence where one fits.
+   *
+   * What is remembered is the whole answer and the budget it was cut to, so a
+   * refusal can cut the *answer* again rather than a clip of a clip.
+   */
+  private send(
+    kind: 'commentary' | 'thinking',
+    delegationId: string | null,
+    content: string,
+    budget: number = APPEND_TOKEN_BUDGET,
+  ): void {
+    this.sequence += 1;
+    const eventId = `${kind}_${this.sequence}_${Date.now()}`;
+    this.remember(eventId, { kind, delegationId, content, budget });
     this.options.send({
       type: `session.${kind}.append`,
       event_id: eventId,
       delegation_id: delegationId,
-      content: content.slice(0, LIVE_APPEND_CHARS),
+      content: clipToBound(content, { chars: LIVE_APPEND_CHARS, tokens: budget }),
     });
   }
 
   /**
-   * The appends this session has sent, so a refusal can be named as one.
+   * Send a refused append again at half the budget, if that could change
+   * anything. Whether it was sent.
+   *
+   * **Only where a shorter one is the fix.** An error that names a field other
+   * than `content` — an unknown `delegation_id`, a session that is closing —
+   * is refused just the same however short the answer, so it is let go. One
+   * that names none, or names `content`, is the case worth another go: the API
+   * does not promise how a refusal for length is spelt, and a bounded number of
+   * shorter tries costs far less than a person hearing nothing.
+   *
+   * Halving is what bounds it (`APPEND_RETRY_FLOOR_TOKENS`), and an answer
+   * already short enough to come out the same is not sent again at all.
+   */
+  private shorter(refused: SentAppend, error: Record<string, unknown> | undefined): boolean {
+    const param = error?.['param'];
+    if (typeof param === 'string' && !/(^|\.)content$/u.test(param)) return false;
+    const budget = Math.floor(refused.budget / 2);
+    if (budget < APPEND_RETRY_FLOOR_TOKENS) return false;
+    const before = clipToBound(refused.content, { chars: LIVE_APPEND_CHARS, tokens: refused.budget });
+    const after = clipToBound(refused.content, { chars: LIVE_APPEND_CHARS, tokens: budget });
+    if (after.length === 0 || after.length >= before.length) return false;
+    this.send(refused.kind, refused.delegationId, refused.content, budget);
+    return true;
+  }
+
+  /**
+   * The appends this session has sent, so a refusal can be named as one — and
+   * sent again shorter, which is why the whole answer is kept with its id.
    *
    * Bounded, because it exists only to read an `error` arriving moments later
    * and a session is minutes long — the oldest entry is one nothing could
    * still be failing about.
    */
-  private readonly appended = new Set<string>();
+  private readonly appended = new Map<string, SentAppend>();
 
-  private remember(eventId: string): void {
-    this.appended.add(eventId);
+  private remember(eventId: string, append: SentAppend): void {
+    this.appended.set(eventId, append);
     if (this.appended.size > APPENDS_REMEMBERED) {
-      const oldest = this.appended.values().next().value;
+      const oldest = this.appended.keys().next().value;
       if (oldest !== undefined) this.appended.delete(oldest);
     }
+  }
+
+  // ── Reattaching ────────────────────────────────────────────────────────────
+
+  /**
+   * The sideband is attached again after a drop of `gapMs`.
+   *
+   * **A drop inside the replay window lost nothing**: the attach replays the
+   * last `LIVE_REPLAY_MS`, a delegation the drop swallowed arrives again and
+   * is answered, and `replayed` keeps the rest from being read twice. A longer
+   * one may have swallowed a request for good — the model asked for help, the
+   * notice went to a socket that was not there, and nothing will ever answer
+   * it — so the session is told, quietly, as `thinking` on no delegation: the
+   * model is the only one who knows whether it is still waiting on anything,
+   * and "has had no answer" is what keeps it from saying so about a request
+   * the hub *did* answer.
+   */
+  reattached(gapMs: number): void {
+    if (gapMs <= LIVE_REPLAY_MS) return;
+    this.send('thinking', null, LINK_WAS_DOWN);
+  }
+
+  /**
+   * Whether this frame has been read already, remembering it if not.
+   *
+   * Every attach replays the last few seconds **with their original
+   * `event_id`s**, and the API's advice is to deduplicate by it, "especially
+   * after reconnecting". Without it a reattach would append the person's last
+   * few words to what they are saying a second time, and retry a refusal
+   * twice. A transcript fragment with no id falls back to its place on the
+   * session clock, which no two different fragments share; anything else with
+   * no id is read as it comes — a delegation is guarded by `claimed`, and a
+   * usage snapshot read twice is the same snapshot.
+   */
+  private replayed(frame: Record<string, unknown>, type: string): boolean {
+    const key = replayKey(frame, type);
+    if (key === undefined) return false;
+    if (this.seen.has(key)) return true;
+    this.seen.add(key);
+    if (this.seen.size > EVENTS_REMEMBERED) {
+      const oldest = this.seen.values().next().value;
+      if (oldest !== undefined) this.seen.delete(oldest);
+    }
+    return false;
   }
 
   /**
@@ -499,6 +641,39 @@ export class VoiceDelegation {
  * thing is that it is taking a while, so that is what is said.
  */
 const AWAY_TOO_LONG = 'This is taking longer than usual. Still working on it — say so briefly.';
+
+/**
+ * What the voice is told after a drop long enough to have lost a request.
+ *
+ * Quiet context rather than something to say: only the model knows whether it
+ * is still waiting on anything, and a session that was not will carry on as
+ * if nothing happened — which, for it, is true.
+ */
+const LINK_WAS_DOWN =
+  'The connection between this conversation and the home dropped for a few seconds and is back. ' +
+  'A request made in that time may not have reached the home. If the person asked for something ' +
+  'and has had no answer, tell them briefly it may not have gone through and ask them to say it again.';
+
+/** One append as it was asked for, before it was cut to fit. */
+interface SentAppend {
+  kind: 'commentary' | 'thinking';
+  delegationId: string | null;
+  content: string;
+  /** The estimated-token budget it was cut to. */
+  budget: number;
+}
+
+/** What tells this frame from a replay of it — see `VoiceDelegation.replayed`. */
+function replayKey(frame: Record<string, unknown>, type: string): string | undefined {
+  const id = frame['event_id'];
+  if (typeof id === 'string' && id.length > 0) return `id:${id}`;
+  if (type !== LIVE_EVENTS.heard && type !== LIVE_EVENTS.said) return undefined;
+  const start = finite(frame['start_ms']);
+  const end = finite(frame['end_ms']);
+  const delta = frame['delta'];
+  if (start === undefined || end === undefined || typeof delta !== 'string') return undefined;
+  return `${type}@${start}-${end}:${delta}`;
+}
 
 /** A number the frame actually carried, or nothing. */
 function finite(value: unknown): number | undefined {
