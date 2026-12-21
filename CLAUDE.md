@@ -254,6 +254,24 @@ Green `typecheck` + `test` is the bar for every change. The e2e suites
 adaptation) are the proof it all works — run them for any
 adapter/registry/API change.
 
+## After a pull request merges, its branch is deleted
+
+**Once a pull request is merged, delete its branch on GitHub straight away**,
+as part of the merge rather than as tidying up later:
+`gh api -X DELETE repos/gethome-inc/gethome-hub/git/refs/heads/<branch>`, or
+the button on the pull request. It is not about a long branch list. Every pushed
+branch has a `bundle-<branch>` prerelease, and anybody can install that bundle
+with `--branch`. `bundle-cleanup.yml` removes the bundle when the branch is
+deleted. Its weekly sweep only removes bundles whose branch is gone, so a branch
+left standing keeps its bundle for ever: an installable build of something
+`main` has already moved past. Three limits:
+- Only a branch whose pull request GitHub reports as merged (`merged: true` on
+  `pulls/<n>`). Being closed is not the same thing, and a squash merge leaves
+  the branch's own commits out of `main`, so comparing commits proves nothing.
+- Never `main`, and never a branch whose pull request is still open.
+- Further work on the same feature starts a fresh branch from `main`, rather
+  than continuing the merged one.
+
 ## Architecture: the boundaries that matter
 
 - **`src/schema/` is dependency-free** (zod only) and is the single source of
