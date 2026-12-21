@@ -344,11 +344,13 @@ describe('the model table', () => {
       'claude-fable-5-1',
       'claude-haiku-5-5',
       'claude-opus-5-6',
+      'claude-opus-5-5',
       'claude-opus-5',
       'claude-opus-4-8',
       'claude-opus-4-7',
       'claude-opus-4-6',
       'claude-sonnet-5-6',
+      'claude-sonnet-5-5',
       'claude-sonnet-5',
       'claude-sonnet-4-6',
     ],
@@ -386,6 +388,10 @@ describe('the model table', () => {
         const agent = effectiveAgentModel(id, { anthropic: true, openai: true });
         expect(agent?.provider).toBe(provider);
         expect(offered.has(agent?.modelId ?? '')).toBe(true);
+        // A chat's own pick lands where the home's setting would. It has no
+        // default to fall back on, so this is also what fails when a model is
+        // retired without naming the one that replaced it.
+        expect(requestedAgentModel(id, { anthropic: true, openai: true })).toEqual(agent);
         expect(offered.has(effectiveModel(provider, id))).toBe(true);
       }
     }
