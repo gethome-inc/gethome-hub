@@ -2928,7 +2928,10 @@ if [[ -z "$HEALTHY" ]]; then
 fi
 
 INFO=$(curl -fsS http://localhost:8420/api/v1/hub)
-if echo "$INFO" | grep -q '"claimed":false'; then
+# A here-string rather than `echo | grep -q`: under `pipefail` a writer that
+# is still writing when grep leaves at its first match dies of SIGPIPE, and
+# the pipe reads as "no match" (deploy/wifi-profile.sh has the measurement).
+if grep -q '"claimed":false' <<< "$INFO"; then
   # Read as the hub's account, not by root through a path: pairing-code is a
   # name in the hub's own directory, so a link the account planted there (this
   # output lands in the hub-readable update log) is followed as that account

@@ -348,8 +348,16 @@ restore() {
 
   # A machine whose radio is gone (switched off in config.txt, a different
   # board) has nothing to put a profile on.
+  #
+  # Asked with a here-string, never `printf … | grep -q`: under `pipefail`
+  # that pipe is a race. bash's printf writes each line on its own, `grep -q`
+  # leaves at the first match, and the next line's write dies of SIGPIPE — so
+  # the pipe answers 141 and a hub with Wi-Fi listed first read as "no Wi-Fi
+  # radio" now and then, most often at boot, under exactly the load this runs
+  # in, and kept its profile lost. It turned up as a test failing one CI run in
+  # many.
   devices="$(nmcli -t -f TYPE,STATE device 2>/dev/null || true)"
-  if ! printf '%s\n' "$devices" | grep -q '^wifi:'; then
+  if ! grep -q '^wifi:' <<< "$devices"; then
     say "NetworkManager has lost the Wi-Fi profile the hub last connected with (${id}), but this machine has no Wi-Fi radio for one either, so the copy was not put back."
     return 0
   fi
@@ -357,7 +365,7 @@ restore() {
   # Ethernet, or through another network it knows. Somebody who moved it to
   # Ethernet and deleted its Wi-Fi meant both.
   route="$(ip -4 route show default 2>/dev/null || true)"
-  if [[ -n "$route" ]] || printf '%s\n' "$devices" | grep -Eq '^ethernet:connect(ed|ing)'; then
+  if [[ -n "$route" ]] || grep -Eq '^ethernet:connect(ed|ing)' <<< "$devices"; then
     say "NetworkManager has lost the Wi-Fi profile the hub last connected with (${id}), but this hub is on the network another way, so the copy was not put back."
     return 0
   fi
