@@ -381,6 +381,26 @@ describe('camera proxy', () => {
     }
   });
 
+  it.each([
+    ['the board was proving itself', { slowIdMs: 150 }],
+    ['the camera was answering', { slowStreamMs: 150 }],
+  ])('opens nothing once it is closed, not even a stream asked for while %s', async (_when, slow) => {
+    const small = await startCamera(slow);
+    const viewer = await startViewerServer(proxy, { key: 'd/1/live', externalId: 'porch-cam', url: `${small.url}/stream` });
+    try {
+      const asked = ask(viewer.url);
+      await pause(60);
+      proxy.close();
+      expect(await asked).toMatchObject({ status: 502, body: 'camera_busy' });
+      expect(proxy.streaming).toBe(0);
+      await until(() => small.streamsOpen === 0);
+      expect(await ask(viewer.url)).toMatchObject({ status: 502, body: 'camera_busy' });
+    } finally {
+      await viewer.close();
+      await small.close();
+    }
+  });
+
   it('reads a stream whose boundary has capitals in it', async () => {
     const small = await startCamera({ boundary: 'BoundaryString' });
     const viewer = await startViewerServer(proxy, { key: 'd/1/live', externalId: 'porch-cam', url: `${small.url}/stream` });

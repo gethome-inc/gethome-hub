@@ -814,8 +814,12 @@ export async function buildServer(deps: ApiDeps): Promise<FastifyInstance> {
   const cameras = deps.cameras ?? new CameraProxy({ log: deps.log });
   /** What the socket reads: the same services the routes use, never a second copy. */
   const socketDeps: ApiDeps = { ...deps, panels, cameras };
-  // A stream left relaying after the server closed would hold its socket open.
-  app.addHook('onClose', async () => cameras.close());
+  // `preClose`, never `onClose`: closing waits for every answer still being
+  // sent before it runs an `onClose` hook, and a live stream is an answer that
+  // never ends — so with one person watching, the hook that would have ended
+  // it was never reached, and the hub sat until systemd killed it with the
+  // readings and states it had not written yet.
+  app.addHook('preClose', async () => cameras.close());
   const commissionJobs = new Map<string, CommissionJob>();
   /**
    * Who is holding a live event stream, so removing them can hang it up.
@@ -2446,7 +2450,14 @@ export async function buildServer(deps: ApiDeps): Promise<FastifyInstance> {
         const code = error instanceof CameraError ? error.code : 'camera_unreachable';
         const status = error instanceof CameraError ? cameraStatus(error.code) : 502;
         if (!reply.raw.headersSent) {
-          reply.raw.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
+          // `connection: close`, as the stream itself says: this answer is
+          // written past Fastify, which would have said so while the hub is
+          // shutting down, and a connection kept alive after it is one the
+          // hub waits a minute for.
+          reply.raw.writeHead(status, {
+            'content-type': 'application/json; charset=utf-8',
+            connection: 'close',
+          });
           reply.raw.end(JSON.stringify({ error: code }));
         } else {
           reply.raw.end();

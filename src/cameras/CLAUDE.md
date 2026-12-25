@@ -100,6 +100,14 @@ the fetch in *What leaves the hub*. Update them in the same change.
   asks before every frame, as the event socket asks a key before every frame,
   for a key that expires, is paused or loses `camera.view`, or a role that
   loses it. A viewer refused there is hung up, and nobody else is.
+- **The hub's own shutdown ends every stream first, in `preClose`.** Fastify
+  runs `onClose` only after every answer still being sent has finished, and a
+  live stream never does — so with somebody watching, stopping the hub waited
+  for them until systemd killed it, before it had written its last states and
+  readings. `close()` also refuses every later opening, one whose board is
+  still proving itself included, with `camera_busy`; and a refusal of the live
+  route says `connection: close`, because an idle connection left behind it
+  holds the server open just as long.
 - **`describe()` is read by `GET /hub`**, which is the installer's health check
   and must never throw — keep it a constant. `maxStreamsPerKey` is the per-key
   limit above, and a hub without it lets no key watch a camera at all.

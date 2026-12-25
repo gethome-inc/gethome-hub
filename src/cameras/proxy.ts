@@ -89,6 +89,8 @@ const VIEWER_BACKLOG_BYTES = 512 * 1024;
 export class CameraProxy {
   private readonly upstreams = new Map<string, Upstream>();
   private readonly attested = new Map<string, number>();
+  /** Set by `close()`: a stream opened after it would have nobody left to close it. */
+  private closed = false;
   private readonly options: Required<Omit<CameraProxyOptions, 'addressAllowed'>> & {
     addressAllowed: (host: string) => boolean;
   };
@@ -218,8 +220,9 @@ export class CameraProxy {
     return () => attached.hangUp(viewer);
   }
 
-  /** Stops every stream — the hub is shutting down. */
+  /** Stops every stream, and opens no more — the hub is shutting down. */
   close(): void {
+    this.closed = true;
     for (const upstream of this.upstreams.values()) upstream.close();
     this.upstreams.clear();
   }
@@ -235,6 +238,7 @@ export class CameraProxy {
    * the same thing: try a still, or try again later.
    */
   private refuseOpening(opener: CameraOpener | undefined): void {
+    if (this.closed) throw new CameraError('camera_busy', 'The hub is shutting down.');
     if (this.upstreams.size >= this.options.maxUpstreams) {
       throw new CameraError('camera_busy', 'The hub is already streaming as many cameras as it relays at once.');
     }
@@ -430,6 +434,11 @@ class Upstream {
 
   async open(): Promise<void> {
     const response = await openRequest(this.url, this.options.connectTimeoutMs, this.options.snapshotTimeoutMs);
+    if (this.closed) {
+      // The hub began shutting down meanwhile, and `close()` had no response to end yet.
+      response.destroy();
+      throw new CameraError('camera_busy', 'The hub is shutting down.');
+    }
     const type = mediaType(response.headers['content-type']);
     // From the header as it was sent: a boundary is compared byte for byte, so
     // one with a capital in it is never found under `mediaType`'s lower case.

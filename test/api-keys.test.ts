@@ -77,12 +77,14 @@ const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(
  * A camera on loopback that proves it is `id` and streams to whoever asks —
  * just what the routes need; `test/cameras.test.ts` has the fuller one.
  */
-async function startCamera(id: string) {
+async function startCamera(id: string, slowIdMs = 0) {
   const state = { streamRequests: 0 };
   const server = http.createServer((request, response) => {
     if (request.url === '/gethome/id') {
-      response.writeHead(200, { 'content-type': 'application/json' });
-      response.end(JSON.stringify({ id, sdk: '0.1.0' }));
+      setTimeout(() => {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ id, sdk: '0.1.0' }));
+      }, slowIdMs);
       return;
     }
     if (request.url === '/stream') {
@@ -1128,6 +1130,50 @@ describe.skipIf(!handle)('API keys', () => {
         for (const request of open) request.destroy();
         await camera.close();
         await app.inject({ method: 'DELETE', url: `/api/v1/api-keys/${narrowed.key.id}`, headers: auth(memberToken) });
+      }
+    });
+
+    /**
+     * A live stream is an answer that never ends, and a server closing waits
+     * for every answer: with a tablet left on the porch camera, stopping the
+     * hub for an update waited until systemd killed it, and what it writes on
+     * the way out — the last states, the readings — was never written. Asked
+     * of somebody watching and of somebody whose board has not proved itself
+     * yet, on a server of its own because this one closes it.
+     */
+    it.each([
+      ['watching a camera', 0],
+      ['waiting for one to prove itself', 300],
+    ])('closes with somebody %s, without waiting for them to leave', async (_what, slowIdMs) => {
+      const camera = await startCamera('porch-cam', slowIdMs);
+      const closing = await buildServer({
+        ...shared,
+        log: silent,
+        cameras: new CameraProxy({ log: silent, addressAllowed: (host) => host === '127.0.0.1' }),
+      });
+      await closing.listen({ port: 0, host: '127.0.0.1' });
+      adapter.cameras.set('porch-cam/1/front', { kind: 'mjpeg', url: `${camera.url}/stream` });
+      adapter.bus!.deviceUpserted({
+        adapter: 'mqtt',
+        externalId: 'porch-cam',
+        suggestedName: 'Porch camera',
+        endpoints: [{ endpointId: 1, deviceKind: 'camera', capabilities: ['onOff', 'camera'], primary: 'onOff' }],
+      });
+      await registry.flush();
+      const cameraId = registry.listDevices().find((device) => device.name === 'Porch camera')!.id;
+      const asked = watchStream(
+        `http://127.0.0.1:${String((closing.server.address() as AddressInfo).port)}/api/v1/cameras/${cameraId}/1/front/mjpeg`,
+        memberToken,
+      );
+      try {
+        if (slowIdMs === 0) expect((await asked).status).toBe(200);
+        else await new Promise((resolve) => setTimeout(resolve, 100));
+        const closed = closing.close().then(() => 'closed');
+        const waited = new Promise((resolve) => setTimeout(() => resolve('still waiting'), 3000));
+        expect(await Promise.race([closed, waited])).toBe('closed');
+      } finally {
+        (await asked).request.destroy();
+        await camera.close();
       }
     });
 
