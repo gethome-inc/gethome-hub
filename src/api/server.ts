@@ -814,12 +814,24 @@ export async function buildServer(deps: ApiDeps): Promise<FastifyInstance> {
   const cameras = deps.cameras ?? new CameraProxy({ log: deps.log });
   /** What the socket reads: the same services the routes use, never a second copy. */
   const socketDeps: ApiDeps = { ...deps, panels, cameras };
+  /** Whether the hub has begun to close. */
+  let closing = false;
   // `preClose`, never `onClose`: closing waits for every answer still being
   // sent before it runs an `onClose` hook, and a live stream is an answer that
   // never ends — so with one person watching, the hook that would have ended
   // it was never reached, and the hub sat until systemd killed it with the
   // readings and states it had not written yet.
-  app.addHook('preClose', async () => cameras.close());
+  app.addHook('preClose', async () => {
+    closing = true;
+    cameras.close();
+  });
+  // An answer still being made when the hub begins to close was asked for on a
+  // connection it had promised to keep open, and the server then waits out
+  // that promise — more than a minute — for a phone with nothing more to ask.
+  // Fastify takes the promise back only for requests that arrive later.
+  app.addHook('onSend', async (_request, reply) => {
+    if (closing) reply.header('connection', 'close');
+  });
   const commissionJobs = new Map<string, CommissionJob>();
   /**
    * Who is holding a live event stream, so removing them can hang it up.
@@ -2451,9 +2463,8 @@ export async function buildServer(deps: ApiDeps): Promise<FastifyInstance> {
         const status = error instanceof CameraError ? cameraStatus(error.code) : 502;
         if (!reply.raw.headersSent) {
           // `connection: close`, as the stream itself says: this answer is
-          // written past Fastify, which would have said so while the hub is
-          // shutting down, and a connection kept alive after it is one the
-          // hub waits a minute for.
+          // written past Fastify, so the hook that says so for every other
+          // answer while the hub is closing never sees it.
           reply.raw.writeHead(status, {
             'content-type': 'application/json; charset=utf-8',
             connection: 'close',

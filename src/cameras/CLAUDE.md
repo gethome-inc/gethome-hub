@@ -105,9 +105,11 @@ the fetch in *What leaves the hub*. Update them in the same change.
   live stream never does — so with somebody watching, stopping the hub waited
   for them until systemd killed it, before it had written its last states and
   readings. `close()` also refuses every later opening, one whose board is
-  still proving itself included, with `camera_busy`; and a refusal of the live
-  route says `connection: close`, because an idle connection left behind it
-  holds the server open just as long.
+  still proving itself included, with `camera_busy`. And every answer still
+  being made when the hub begins to close, a still among them, says
+  `connection: close` (the live route's refusal by itself, the rest by an
+  `onSend` hook in `server.ts`), because a connection kept alive after it holds
+  the server open for more than a minute.
 - **`describe()` is read by `GET /hub`**, which is the installer's health check
   and must never throw — keep it a constant. `maxStreamsPerKey` is the per-key
   limit above, and a hub without it lets no key watch a camera at all.

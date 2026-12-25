@@ -338,9 +338,9 @@ describe('camera proxy', () => {
    * notice by itself: once while the board proves itself, once while it opens.
    */
   it.each([
-    ['the board had proved itself', { slowIdMs: 200 }],
-    ['the camera had answered', { slowStreamMs: 200 }],
-  ])('lets go of a camera whose viewer left before %s', async (_when, slow) => {
+    ['the board had proved itself', { slowIdMs: 200 }, 0],
+    ['the camera had answered', { slowStreamMs: 200 }, 1],
+  ])('lets go of a camera whose viewer left before %s', async (_when, slow, asked) => {
     const small = await startCamera(slow);
     const viewer = await startViewerServer(proxy, { key: 'd/1/live', externalId: 'porch-cam', url: `${small.url}/stream` });
     try {
@@ -351,6 +351,8 @@ describe('camera proxy', () => {
       await pause(300);
       expect(proxy.streaming).toBe(0);
       expect(small.streamsOpen).toBe(0);
+      // A board that proved itself to nobody is not asked for its one stream.
+      expect(small.streamRequests).toBe(asked);
     } finally {
       await viewer.close();
       await small.close();

@@ -3310,7 +3310,8 @@ hub opens one connection per stream and hands every frame to everybody watching,
 re-framed in its own multipart; a viewer that falls behind skips frames rather
 than holding the others back. The upstream closes when the last viewer leaves.
 `maxStreams` cameras stream at once (four); one more is `409 camera_busy`, and
-so is one asked of a hub that is shutting down, which ends every stream it has.
+so is one still being opened when the hub begins to shut down, which ends every
+stream it has.
 **Nothing is recorded** — frames pass through memory and are gone.
 
 **An API key gets fewer of those streams than a person does**, because it

@@ -144,7 +144,8 @@ export class CameraProxy {
   /**
    * Streams a camera to `viewer`, sharing the upstream with anybody already
    * watching it. Resolves once the viewer is attached and the multipart
-   * headers are written; throws a `CameraError` before anything is written.
+   * headers are written, or with nothing attached for a viewer who left before
+   * that; throws a `CameraError` before anything is written.
    * The viewer is detached when `onClose` fires (the app went away).
    *
    * `opener` is the API key asking, when it is one. Joining a stream that is

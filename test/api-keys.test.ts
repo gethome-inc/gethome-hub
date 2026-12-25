@@ -1177,6 +1177,49 @@ describe.skipIf(!handle)('API keys', () => {
       }
     });
 
+    /** An answer under way keeps its promise of a live connection, and a closing server waits it out. */
+    it('closes with a still under way, without waiting out its connection', async () => {
+      const camera = await startCamera('gate-cam', 300);
+      const closing = await buildServer({
+        ...shared,
+        log: silent,
+        cameras: new CameraProxy({ log: silent, addressAllowed: (host) => host === '127.0.0.1' }),
+      });
+      await closing.listen({ port: 0, host: '127.0.0.1' });
+      adapter.cameras.set('gate-cam/1/still', { kind: 'snapshot', url: `${camera.url}/snapshot` });
+      adapter.bus!.deviceUpserted({
+        adapter: 'mqtt',
+        externalId: 'gate-cam',
+        suggestedName: 'Gate camera',
+        endpoints: [{ endpointId: 1, deviceKind: 'camera', capabilities: ['onOff', 'camera'], primary: 'onOff' }],
+      });
+      await registry.flush();
+      const cameraId = registry.listDevices().find((device) => device.name === 'Gate camera')!.id;
+      const agent = new http.Agent({ keepAlive: true });
+      const { port } = closing.server.address() as AddressInfo;
+      const answered = new Promise<string | undefined>((resolve, reject) => {
+        http
+          .get(
+            { host: '127.0.0.1', port, agent, headers: auth(memberToken), path: `/api/v1/cameras/${cameraId}/1/still/snapshot` },
+            (response) => {
+              response.resume();
+              response.on('end', () => resolve(response.headers.connection));
+            },
+          )
+          .on('error', reject);
+      });
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        const closed = closing.close().then(() => 'closed');
+        const waited = new Promise((resolve) => setTimeout(() => resolve('still waiting'), 3000));
+        expect(await Promise.race([closed, waited])).toBe('closed');
+        expect(await answered).toBe('close');
+      } finally {
+        agent.destroy();
+        await camera.close();
+      }
+    });
+
     it('reads only its member’s lines without activity.read, and the home’s with it', async () => {
       const own = (
         await app.inject({ method: 'GET', url: '/api/v1/activity?limit=200', headers: auth(readOnly) })
