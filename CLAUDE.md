@@ -953,8 +953,8 @@ ignored files without a word, a hub's `data/` included.
 - matter.js is pinned to a minor (`~0.17.x`) because its API churns; keep all
   matter.js-specific code inside `src/adapters/matter/`. **Its three packages
   move together** (`@matter/main`, `@project-chip/matter.js`,
-  `@matter/nodejs-ble`): the Bluetooth backend on another minor brings a second
-  copy of matter.js and registers itself in that one, so the hub says it has
+  `@matter/nodejs-ble`), to the patch: the Bluetooth backend on any other version
+  brings a second copy of matter.js and registers itself in that one, so the hub says it has
   Bluetooth and Matter can't use it. `test/matter-ble.test.ts` fails on a
   second copy.
 - `tsconfig` uses `exactOptionalPropertyTypes` — build optional-field objects

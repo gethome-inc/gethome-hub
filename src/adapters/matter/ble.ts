@@ -82,11 +82,16 @@ export interface BleOptions {
  *
  * **Then the environment is asked whether it worked**, because the import
  * succeeding says nothing about it. The bundle is added to a list that belongs
- * to the copy of matter.js the backend resolved, and a backend one minor ahead
- * of `@matter/main` brings a copy of its own: it registered there, nothing ever
+ * to the copy of matter.js the backend resolved, and a backend of any other
+ * version than `@matter/main`'s brings a copy of its own: it registered there, nothing ever
  * read it, and this answered "Bluetooth is available" on a hub that could not
  * use it. That shipped from 1 November to December 2026, when an update moved
  * `@matter/nodejs-ble` alone to 0.18.
+ *
+ * **And for its scanner**, which is what loads noble. npm leaves out an
+ * optional package that failed to install, noble alone among them, and the
+ * backend says nothing of it until somebody pairs. The controller asks for the
+ * scanner moments later in any case.
  */
 export async function installBle(environment: Environment, options: BleOptions): Promise<BleStatus> {
   if (!options.wanted) return { enabled: false, reason: 'off' };
@@ -108,6 +113,7 @@ export async function installBle(environment: Environment, options: BleOptions):
     environment.vars.set('ble.enable', true);
     const { Ble } = await import('@matter/main/protocol');
     if (!environment.has(Ble)) throw new Error('it was built for another version of matter.js');
+    void environment.get(Ble).scanner;
   } catch (error) {
     return {
       enabled: false,
