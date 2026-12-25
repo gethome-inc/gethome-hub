@@ -127,6 +127,7 @@ function harness({ ownClock = false } = {}) {
   const internals = adapter as unknown as {
     handleMessage(topic: string, payload: string, retained?: boolean): void;
     sweepQuiet(): void;
+    heartbeats: HeartbeatWatch;
   };
   const message = (topic: string, payload: unknown, retained = false) =>
     internals.handleMessage(topic, typeof payload === 'string' ? payload : JSON.stringify(payload), retained);
@@ -136,6 +137,8 @@ function harness({ ownClock = false } = {}) {
     published,
     message,
     sweep: () => internals.sweepQuiet(),
+    /** What the adapter does as its broker connection begins again, before the broker hands anything over. */
+    reconnect: () => internals.heartbeats.restart(),
     advance: (ms: number) => (now += ms),
   };
 }
@@ -252,6 +255,55 @@ describe('MQTT heartbeats', () => {
     r.sweep();
     r.message('gethome/device/motion-led/heartbeat', '', true);
     expect(r.reachability.at(-1)).toEqual({ deviceId: 'motion-led', reachable: false });
+  });
+
+  it('brings back a device that speaks after the broker connection began again, with nothing else to say so', () => {
+    // It publishes no availability, so only its own live messages can.
+    const h = harness();
+    h.message('gethome/discovery/motion-led/config', discovery);
+    h.message('gethome/device/motion-led/heartbeat', '60');
+    h.advance(151_000);
+    h.sweep();
+    expect(h.reachability.at(-1)).toEqual({ deviceId: 'motion-led', reachable: false });
+
+    h.reconnect();
+    h.message('gethome/discovery/motion-led/config', discovery, true);
+    h.message('gethome/device/motion-led/heartbeat', '60', true);
+    expect(h.reachability.at(-1)).toEqual({ deviceId: 'motion-led', reachable: false });
+    h.message('gethome/device/motion-led/state', { onOff: true });
+    expect(h.reachability.at(-1)).toEqual({ deviceId: 'motion-led', reachable: true });
+  });
+
+  it('takes a retained online after a reconnect at its word only until the silence says otherwise', () => {
+    const h = harness();
+    h.message('gethome/discovery/motion-led/config', discovery);
+    h.message('gethome/device/motion-led/availability', 'online');
+    h.message('gethome/device/motion-led/heartbeat', '60');
+    h.advance(151_000);
+    h.sweep();
+    expect(h.reachability.at(-1)!.reachable).toBe(false);
+
+    h.reconnect();
+    h.message('gethome/device/motion-led/availability', 'online', true);
+    h.message('gethome/device/motion-led/heartbeat', '60', true);
+    h.advance(149_000);
+    h.sweep();
+    expect(h.reachability.at(-1)!.reachable).toBe(true);
+    h.advance(2_000);
+    h.sweep();
+    expect(h.reachability.at(-1)!.reachable).toBe(false);
+    h.message('gethome/device/motion-led/heartbeat', '60');
+    expect(h.reachability.at(-1)!.reachable).toBe(true);
+  });
+
+  it('brings back a device whose retained offline arrived before its heartbeat', () => {
+    const h = harness();
+    h.message('gethome/discovery/motion-led/config', discovery, true);
+    h.message('gethome/device/motion-led/availability', 'offline', true);
+    h.message('gethome/device/motion-led/heartbeat', '60', true);
+    expect(h.reachability.at(-1)).toEqual({ deviceId: 'motion-led', reachable: false });
+    h.message('gethome/device/motion-led/heartbeat', '60');
+    expect(h.reachability.at(-1)).toEqual({ deviceId: 'motion-led', reachable: true });
   });
 
   it('clears the heartbeat topic when the device is deleted in an app', async () => {
