@@ -105,6 +105,7 @@ describe.skipIf(!handle)('panels', () => {
       ['not base64', 'panel', panel([{ path: 'index.html', dataBase64: 'not base64!' }])],
       ['too big', 'panel', panel([{ path: 'index.html', dataBase64: big }])],
       ['the same file twice', 'panel', panel([file('index.html', 'a'), file('index.html', 'b')])],
+      ['a file that is also a folder', 'panel', panel([file('index.html', 'x'), file('a.js', 'x'), file('a.js/b.js', 'x')])],
       ['no title', 'panel', panel([file('index.html', 'x')], '  ')],
     ];
     for (const [why, id, upload] of cases) {
@@ -148,6 +149,23 @@ describe.skipIf(!handle)('panels', () => {
     }
     expect(store.list(deviceId)).toEqual([]);
     expect(existsSync(path.join(dataDir, 'panels', deviceId))).toBe(false);
+  });
+
+  /**
+   * The files are written before the row, and the row cannot be written for a
+   * device that has gone, so a removal that overtook an upload left the files
+   * of a panel nothing knew about, on a card nothing would ever clear them off.
+   */
+  it('leaves no files behind when the device is removed while its panel is being written', async () => {
+    await store.put(deviceId, 'one', panel([file('index.html', '1')]), null);
+    const writing = store.put(deviceId, 'two', panel([file('index.html', '2')]), null);
+    await db.delete(devices);
+    events.emit('deviceRemoved', deviceId);
+    await expect(writing).rejects.toThrow();
+    // Behind the removal in the store's queue, so the removal is done by the time this is.
+    await store.remove(deviceId, 'one');
+    expect(existsSync(path.join(dataDir, 'panels', deviceId))).toBe(false);
+    expect(store.list(deviceId)).toEqual([]);
   });
 
   it('reads what an earlier boot stored', async () => {

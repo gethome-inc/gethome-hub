@@ -43,7 +43,9 @@ home; update them in the same change.
 - **An identical upload writes nothing** — not a file, not a row, not an
   activity line, not a frame. Tools install on every run, and the card is the
   thing being protected. A real change is written to a staging folder and
-  swapped in by rename, so a phone never loads half of each.
+  swapped in by rename, so a phone never loads half of each; the old files are
+  kept until the new row is written, and put back when it cannot be, because
+  the row is what files are served from.
 - **`GET /devices` reads an in-memory index**, loaded at boot and kept current
   by every write, because `deviceWire` is synchronous and builds the wire device
   by device — the favorites pattern. A device with no panels carries no
@@ -53,7 +55,9 @@ home; update them in the same change.
   the real bus event would make automations reload everything for a panel.
 - **The rows go with their device by cascade, the files do not** — the
   `deviceRemoved` listener deletes the folder, and a new kind that stores
-  files here needs the same.
+  files here needs the same. It waits its turn in the store's one queue: beside
+  a write under way it would find the folder filling up again, and what that
+  write put down would stay on the card for a device that is gone.
 - **Hubs installed from this branch before panels had a `kind` keep an unused
   `device_web_blocks` table and `<data>/web-blocks/` folder.** `0019` was
   rewritten in place while nothing released had it — a later `when`, so such a

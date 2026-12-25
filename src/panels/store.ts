@@ -152,10 +152,16 @@ export class PanelService {
   ) {
     this.root = path.join(dataDir, 'panels');
     this.limits = { ...DEFAULT_PANEL_LIMITS, ...limits };
-    // The rows go with a device by cascade; the files do not.
+    // The rows go with a device by cascade; the files do not. Queued behind
+    // any write under way, which would otherwise finish putting its files down
+    // after the folder had gone, for a device nothing will ever remove again.
     events.on('deviceRemoved', (deviceId) => {
-      this.index.delete(deviceId);
-      void rm(this.deviceDir(deviceId), { recursive: true, force: true });
+      void this.serially(async () => {
+        this.index.delete(deviceId);
+        await rm(this.deviceDir(deviceId), { recursive: true, force: true });
+      }).catch((error: unknown) =>
+        this.log.warn({ err: error, deviceId }, 'Removing a removed device’s panels failed'),
+      );
     });
   }
 
@@ -279,43 +285,6 @@ export class PanelService {
     }
     await this.requireFreeSpace();
 
-    // Written beside the old one and swapped in by rename, so a reader never
-    // sees half of each and a failed write leaves the old panel whole — which
-    // includes the swap itself failing half-way: the row is only written once
-    // the new files are in place, so until then the old ones have to be where
-    // the stored manifest says they are.
-    const directory = this.panelDir(deviceId, panelId);
-    const staging = path.join(this.deviceDir(deviceId), `.staging-${randomUUID()}`);
-    const retired = path.join(this.deviceDir(deviceId), `.retired-${randomUUID()}`);
-    let retiredOld = false;
-    try {
-      for (const file of decoded) {
-        const target = path.join(staging, file.path);
-        await mkdir(path.dirname(target), { recursive: true });
-        await writeFile(target, file.data);
-      }
-      // Nothing to retire for a new panel, so that rename may fail.
-      retiredOld = await rename(directory, retired).then(
-        () => true,
-        () => false,
-      );
-      await rename(staging, directory);
-    } catch (error) {
-      await rm(staging, { recursive: true, force: true });
-      if (retiredOld) {
-        await rename(retired, directory).catch((restoreError: unknown) =>
-          this.log.error({ err: restoreError, deviceId, panelId }, 'Putting a panel back after a failed write failed'),
-        );
-      }
-      this.log.error({ err: error, deviceId, panelId }, 'Writing a panel failed');
-      throw error;
-    }
-    // The new panel is in place, so the old one going is tidying: a failure
-    // here leaves a hidden folder behind, never a panel that differs from its row.
-    await rm(retired, { recursive: true, force: true }).catch((error: unknown) =>
-      this.log.warn({ err: error, deviceId, panelId }, 'Removing a replaced panel’s files failed'),
-    );
-
     const updatedAt = new Date();
     const row = {
       deviceId,
@@ -330,23 +299,64 @@ export class PanelService {
       memberId: member?.id ?? null,
       memberName: member?.name ?? null,
     };
-    await this.db
-      .insert(devicePanels)
-      .values(row)
-      .onConflictDoUpdate({
-        target: [devicePanels.deviceId, devicePanels.panelId],
-        set: {
-          kind,
-          title,
-          sha256: digest,
-          bytes,
-          height,
-          manifest: files,
-          updatedAt,
-          memberId: row.memberId,
-          memberName: row.memberName,
-        },
-      });
+
+    // Written beside the old one and swapped in by rename, so a reader never
+    // sees half of each and a failed write leaves the old panel whole — which
+    // includes the swap itself failing half-way, and the row failing after it:
+    // the row is only written once the new files are in place, so until it is,
+    // the old ones have to be kept, and put back where the stored manifest says
+    // they are.
+    const directory = this.panelDir(deviceId, panelId);
+    const staging = path.join(this.deviceDir(deviceId), `.staging-${randomUUID()}`);
+    const retired = path.join(this.deviceDir(deviceId), `.retired-${randomUUID()}`);
+    let retiredOld = false;
+    let swapped = false;
+    try {
+      for (const file of decoded) {
+        const target = path.join(staging, file.path);
+        await mkdir(path.dirname(target), { recursive: true });
+        await writeFile(target, file.data);
+      }
+      // Nothing to retire for a new panel, so that rename may fail.
+      retiredOld = await rename(directory, retired).then(
+        () => true,
+        () => false,
+      );
+      await rename(staging, directory);
+      swapped = true;
+      await this.db
+        .insert(devicePanels)
+        .values(row)
+        .onConflictDoUpdate({
+          target: [devicePanels.deviceId, devicePanels.panelId],
+          set: {
+            kind,
+            title,
+            sha256: digest,
+            bytes,
+            height,
+            manifest: files,
+            updatedAt,
+            memberId: row.memberId,
+            memberName: row.memberName,
+          },
+        });
+    } catch (error) {
+      await rm(swapped ? directory : staging, { recursive: true, force: true });
+      if (retiredOld) {
+        await rename(retired, directory).catch((restoreError: unknown) =>
+          this.log.error({ err: restoreError, deviceId, panelId }, 'Putting a panel back after a failed write failed'),
+        );
+      }
+      this.log.error({ err: error, deviceId, panelId }, 'Writing a panel failed');
+      throw error;
+    }
+    // The new panel and its row are in place, so the old one going is tidying:
+    // a failure here leaves a hidden folder behind, never a panel that differs
+    // from its row.
+    await rm(retired, { recursive: true, force: true }).catch((error: unknown) =>
+      this.log.warn({ err: error, deviceId, panelId }, 'Removing a replaced panel’s files failed'),
+    );
 
     const stored: StoredPanel = { id: panelId, kind, title, height, sha256: digest, updatedAt: updatedAt.getTime(), bytes, files };
     this.index.set(deviceId, [...existing.filter((panel) => panel.id !== panelId), stored]);
@@ -416,6 +426,15 @@ export class PanelService {
       }
       return { path: filePath, data };
     });
+    // On the card a name is a file or a folder, never both.
+    for (const filePath of seen) {
+      for (let slash = filePath.indexOf('/'); slash >= 0; slash = filePath.indexOf('/', slash + 1)) {
+        const folder = filePath.slice(0, slash);
+        if (seen.has(folder)) {
+          throw new PanelError('invalid_panel', `${folder} is both a file and a folder in the panel.`);
+        }
+      }
+    }
     if (!seen.has('index.html')) throw new PanelError('invalid_panel', 'A panel needs an index.html at its top.');
     return decoded;
   }

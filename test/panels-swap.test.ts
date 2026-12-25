@@ -9,7 +9,7 @@ import { PanelService, type PanelUpload } from '../src/panels/store.js';
 import { openTestDb } from './helpers/db.js';
 
 /**
- * Replacing a panel when the disk fails half-way through the swap. Its own
+ * Replacing a panel when the disk, or the row after it, fails half-way. Its own
  * file because it needs `rename` to fail on cue, and a module mock is the
  * whole file's: everywhere else here the real one runs.
  */
@@ -76,5 +76,22 @@ describe.skipIf(!handle)('replacing a panel', () => {
     await store.put(deviceId, 'weather', panel('<p>new</p>'), null);
     expect((await store.file(deviceId, 'weather', ''))?.data.toString()).toBe('<p>new</p>');
     expect(readdirSync(path.join(dataDir, 'panels', deviceId))).toEqual(['weather']);
+  });
+
+  it('puts the old panel back when its new row cannot be written, and leaves nothing of a new one', async () => {
+    await store.put(deviceId, 'weather', panel('<p>old</p>'), null);
+    const full = () => {
+      throw new Error('SQLITE_FULL: database or disk is full');
+    };
+
+    // The files are already swapped in by then, and the row still names the old ones.
+    const insert = vi.spyOn(db, 'insert').mockImplementationOnce(full);
+    await expect(store.put(deviceId, 'weather', panel('<p>new</p>'), null)).rejects.toThrow(/SQLITE_FULL/);
+    expect((await store.file(deviceId, 'weather', ''))?.data.toString()).toBe('<p>old</p>');
+
+    insert.mockImplementationOnce(full);
+    await expect(store.put(deviceId, 'gauge', panel('<p>gauge</p>'), null)).rejects.toThrow(/SQLITE_FULL/);
+    expect(readdirSync(path.join(dataDir, 'panels', deviceId))).toEqual(['weather']);
+    insert.mockRestore();
   });
 });

@@ -3201,7 +3201,8 @@ archive library on a 512 MB board, and every byte is checked as it is decoded.
   html, css, js, json, txt, svg, png, jpeg, gif, webp, woff2 — and none under
   `_app/`, which is where the apps serve their own theme and fonts inside a
   panel;
-- strict base64, and no path twice.
+- strict base64, no path twice, and no name that is both a file and a folder
+  (`a.js` beside `a.js/b.js`).
 
 Any of those is `400 invalid_panel` with a `message` saying which. Past them, a
 device holds four panels of every kind together (`409 too_many_panels` —
