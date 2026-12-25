@@ -167,6 +167,8 @@ export class CameraProxy {
       this.refuseOpening(opener);
       const url = this.checkedUrl(target.url);
       await this.attest(url, target.externalId);
+      // Gone while the board was proving itself, so there is nobody to open it for.
+      if (viewer.destroyed) return () => {};
       // Someone else may have started it while this one was being verified,
       // and other streams may have been opened meanwhile, so the room left is
       // asked again before this one takes any of it.
@@ -190,6 +192,14 @@ export class CameraProxy {
         }
         upstream = created;
       }
+    }
+    // Asked after every wait and right before `onClose`, with no `await` in
+    // between: a viewer who has already left has already said so, and nothing
+    // would ever take them off — the camera would stream to nobody until it
+    // was switched off, holding one of the hub's few streams.
+    if (viewer.destroyed) {
+      upstream.closeIfUnwatched();
+      return () => {};
     }
     viewer.writeHead(200, {
       'content-type': `multipart/x-mixed-replace; boundary=${BOUNDARY}`,
@@ -450,7 +460,18 @@ class Upstream {
 
   remove(viewer: http.ServerResponse): void {
     if (!this.viewers.delete(viewer)) return;
-    if (this.viewers.size === 0) this.close();
+    this.closeIfUnwatched();
+  }
+
+  /**
+   * Closes a stream nobody is watching — but not one still being opened. A
+   * second viewer can join and leave before the camera has answered the first,
+   * and closing then would find no response to end: the stream would arrive
+   * afterwards, on an upstream already forgotten, and nothing could close it.
+   * Whoever is opening it asks again once it is open.
+   */
+  closeIfUnwatched(): void {
+    if (this.viewers.size === 0 && this.response) this.close();
   }
 
   /** Ends one viewer's response and lets it go; the rest carry on. */

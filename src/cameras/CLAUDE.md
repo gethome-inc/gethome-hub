@@ -52,10 +52,15 @@ the fetch in *What leaves the hub*. Update them in the same change.
   first viewer opens it; later viewers attach to it; frames are re-framed under
   the hub's own boundary (`gethomeframe`) so nothing of the camera's headers
   reaches an app; a viewer more than `VIEWER_BACKLOG_BYTES` behind skips frames
-  instead of holding the rest; the last viewer leaving closes it. At most
-  `maxUpstreams` (4) at once — `camera_busy`, the one refusal that is a `409`
-  (`cameraStatus`); everything else the camera did is a `502`. Nothing is
-  written to disk.
+  instead of holding the rest; the last viewer leaving closes it. **Leaving can
+  come before there is anything to leave**: proving a board and opening its
+  stream take a second or more, a viewer who goes in that time has already
+  fired the `close` nobody was listening for, and a stream opened for them ran
+  until the camera was switched off. So `watch()` asks `viewer.destroyed` after
+  every wait, and `closeIfUnwatched` leaves a stream still being opened to
+  whoever is opening it. At most `maxUpstreams` (4) at once — `camera_busy`, the
+  one refusal that is a `409` (`cameraStatus`); everything else the camera did
+  is a `502`. Nothing is written to disk.
 - **`X-Content-Type-Options: nosniff` on the stream is load-bearing, and the
   framing is not what makes a picture late.** `URLSession` parses
   `multipart/x-mixed-replace` itself, and unless the response says `nosniff`
