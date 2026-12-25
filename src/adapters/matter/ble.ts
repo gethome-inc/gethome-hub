@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module';
 import type { Environment } from '@matter/main';
 import type { Logger } from '../../logging.js';
+import { bringRadioBack, type Noble } from './noble-recovery.js';
 
 /**
  * Bluetooth for commissioning, and the honest answer when there isn't any.
@@ -79,18 +80,13 @@ export interface BleRadio {
   readonly status: BleStatus;
 }
 
-/** What this module needs of noble. */
-interface Noble {
-  readonly state: string;
-  on(event: 'stateChange', heard: (state: string) => void): unknown;
-}
-
 /**
  * How long the radio may say nothing before that is the answer. A working one
  * says `poweredOn` within a second of being asked, and one that is missing or
- * blocked says so sooner.
+ * blocked says so sooner. What is left is a small board so busy starting that
+ * the answer waits its turn, and `starting` is the truer word for that.
  */
-const RADIO_ANSWERS_MS = 10_000;
+const RADIO_ANSWERS_MS = 30_000;
 
 /**
  * Ask matter.js to add its Node.js BLE backend to this environment.
@@ -156,6 +152,7 @@ export async function installBle(environment: Environment, options: BleOptions):
       },
     };
   }
+  bringRadioBack(noble);
   return watchRadio(noble, options);
 }
 
@@ -166,8 +163,8 @@ export async function installBle(environment: Environment, options: BleOptions):
  * Bluetooth is blocked, a board that has none and a hub that may not open it
  * all loaded it, and all answered `bluetooth: true`: a pairing then searched
  * for its three minutes, for an accessory nothing was listening for, and the
- * app blamed the accessory. noble has always said which it is, and goes on
- * looking: a radio that is unblocked an hour later says `poweredOn` then.
+ * app blamed the accessory. noble has always said which it is. A radio that is
+ * unblocked an hour later says `poweredOn` then, with `bringRadioBack`'s help.
  *
  * Until it has said anything the answer is `starting`, which is what every app
  * takes for *in a moment* rather than for a fault.

@@ -73,13 +73,23 @@ asked for by its service, not taken from the import having succeeded. So is one
 whose noble didn't install, since npm can leave out noble alone.
 
 **`no-adapter` is the radio's own word, and it can change.** noble says whether
-the radio is on, blocked, missing or not ours to open, and goes on looking, so
-`installBle` hands back an answer that is read each time rather than one given
-at the start: a radio unblocked under a running hub is there from then on, and
-the `hubStatus` frame says so. Until it has spoken the answer is `starting`, and
-ten seconds of silence is `no-adapter`. A backend that merely loaded used to
+the radio is on, blocked, missing or not ours to open, so `installBle` hands
+back an answer that is read each time rather than one given at the start, and a
+`hubStatus` frame says when it changes. Until noble has spoken the answer is
+`starting`, and thirty seconds of silence is `no-adapter`. A backend that merely loaded used to
 count as Bluetooth, and a pairing on a board without a radio searched for three
 minutes for an accessory nothing was listening for.
+
+**A radio that comes back needs help** (`noble-recovery.ts`). noble 2.8.0 looks
+every second whether a radio that went down is up again, and then starts its old
+socket a second time. That closes the descriptor and goes on reading its number:
+the radio never returns, a thread takes a whole core, and the next connection
+the hub opens under that number has its bytes read away. An update of bluez
+restarts bluetoothd and does it, and so does `rfkill`. The hub takes the socket
+away the moment the radio goes, looks for the radio itself every five seconds,
+and gives noble a new socket once it is up, one that was missing at boot
+included. It goes into noble's private fields to do that, so its test runs the
+real noble, and one of its tests fails on the day noble no longer needs it.
 
 It is installed into the matter.js `Environment` **before** the controller is
 constructed. Afterwards it is a transport nothing is holding, and the hub logs

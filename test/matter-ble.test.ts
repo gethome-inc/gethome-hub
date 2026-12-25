@@ -6,7 +6,7 @@ import { Environment, ServiceBundle } from '@matter/main';
 import { Ble } from '@matter/main/protocol';
 import { pino } from 'pino';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { installBle } from '../src/adapters/matter/ble.js';
+import { installBle, type BleOptions, type BleStatus } from '../src/adapters/matter/ble.js';
 
 /**
  * Bluetooth that the hub says it has is Bluetooth that Matter can use.
@@ -27,6 +27,51 @@ function environment(name: string): Environment {
   ServiceBundle.default.deploy(own);
   return own;
 }
+
+describe('the Matter adapter', () => {
+  afterEach(() => {
+    vi.doUnmock('../src/adapters/matter/ble.js');
+    vi.doUnmock('@project-chip/matter.js');
+    vi.resetModules();
+  });
+
+  it('answers with the radio as it is now, and says when that changes', async () => {
+    vi.resetModules();
+    let status: BleStatus = { enabled: false, reason: 'starting' };
+    let changed: (() => void) | undefined;
+    vi.doMock('../src/adapters/matter/ble.js', () => ({
+      installBle: (_environment: unknown, options: BleOptions) => {
+        changed = options.onChange;
+        return Promise.resolve({
+          get status() {
+            return status;
+          },
+        });
+      },
+    }));
+    // The controller is after Bluetooth in the start, and opens the network.
+    vi.doMock('@project-chip/matter.js', async (original) => ({
+      ...(await original<object>()),
+      CommissioningController: class {
+        constructor() {
+          throw new Error('as far as this test goes');
+        }
+      },
+    }));
+    const { MatterAdapter } = await import('../src/adapters/matter/adapter.js');
+    const onBluetoothChanged = vi.fn();
+    const adapter = new MatterAdapter({ dataDir: '/nonexistent', log, ble: true, onBluetoothChanged });
+    await expect(
+      adapter.start({} as unknown as Parameters<typeof adapter.start>[0]),
+    ).rejects.toThrow('as far as this test goes');
+
+    expect(adapter.bleStatus.reason).toBe('starting');
+    status = { enabled: true };
+    changed?.();
+    expect(adapter.bleStatus).toEqual({ enabled: true });
+    expect(onBluetoothChanged).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe('the Matter packages', () => {
   it('are one copy each, all of one version', () => {
@@ -115,7 +160,7 @@ describe.runIf(process.platform === 'linux')('Bluetooth for pairing', () => {
       () => noble,
       () => installBle(environment('ble-silent'), { wanted: true, log }),
     );
-    vi.advanceTimersByTime(9_000);
+    vi.advanceTimersByTime(29_000);
     expect(radio.status.reason).toBe('starting');
     vi.advanceTimersByTime(1_000);
     expect(radio.status).toMatchObject({ enabled: false, reason: 'no-adapter' });
