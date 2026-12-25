@@ -10,7 +10,7 @@ import type { EndpointState, HubCommand } from '../../schema/index.js';
 import { descriptorFor, isInfrastructureOnly, restrictToClusters } from '../../schema/index.js';
 import { reduceReports, type AttributeReport } from './reducer.js';
 import { executeMatterCommand } from './commands.js';
-import { installBle, type BleStatus } from './ble.js';
+import { installBle, type BleRadio, type BleStatus } from './ble.js';
 import { settlingUntil } from './settling.js';
 import { applyMatterLogLevel } from './log-level.js';
 import {
@@ -105,6 +105,8 @@ export interface MatterAdapterOptions {
   ble?: boolean;
   /** Which HCI adapter, on a machine with more than one. */
   hciId?: number;
+  /** Bluetooth became usable, or stopped being: `GET /hub` answers otherwise now. */
+  onBluetoothChanged?: () => void;
   /**
    * The Wi-Fi to hand an accessory that has none, read afresh each time: the
    * home may have retyped its password since the hub booted.
@@ -223,7 +225,7 @@ export class MatterAdapter implements ProtocolAdapter {
    * runs in `start()`, and the API is already answering by then — see
    * `BleUnavailableReason.starting`.
    */
-  private ble: BleStatus = { enabled: false, reason: 'starting' };
+  private radio: BleRadio = { status: { enabled: false, reason: 'starting' } };
   /** The environment this controller runs in, kept so a job can stop a discovery. */
   private environment: Environment | null = null;
   /**
@@ -247,7 +249,7 @@ export class MatterAdapter implements ProtocolAdapter {
 
   /** Whether Bluetooth pairing is available here, for `GET /hub`. */
   get bleStatus(): BleStatus {
-    return this.ble;
+    return this.radio.status;
   }
 
   /** Whether the hub can offer an accessory a network of its own. */
@@ -335,13 +337,16 @@ export class MatterAdapter implements ProtocolAdapter {
       // has when it starts. Installed after that, it is a transport nothing is
       // holding — which is how "BLE is not enabled on this platform" ends up in
       // the log of a hub that has perfectly good Bluetooth.
-      this.ble = await installBle(environment, {
+      this.radio = await installBle(environment, {
         wanted: this.options.ble === true,
         ...(this.options.hciId !== undefined ? { hciId: this.options.hciId } : {}),
         log: this.options.log,
+        ...(this.options.onBluetoothChanged !== undefined
+          ? { onChange: this.options.onBluetoothChanged }
+          : {}),
       });
-      if (!this.ble.enabled && this.ble.detail !== undefined) {
-        this.options.log.warn(this.ble.detail);
+      if (this.bleStatus.reason !== 'no-adapter' && this.bleStatus.detail !== undefined) {
+        this.options.log.warn(this.bleStatus.detail);
       }
 
       this.controller = new CommissioningController({
@@ -437,11 +442,11 @@ export class MatterAdapter implements ProtocolAdapter {
       throw error;
     }
 
-    if (needsBluetooth(code, { ble: this.ble.enabled })) {
-      throw new CommissionError(commissionFailure('needs-bluetooth', this.ble.detail));
+    if (needsBluetooth(code, { ble: this.bleStatus.enabled })) {
+      throw new CommissionError(commissionFailure('needs-bluetooth', this.bleStatus.detail));
     }
 
-    const capabilities = discoveryCapabilitiesFor(code, { ble: this.ble.enabled });
+    const capabilities = discoveryCapabilitiesFor(code, { ble: this.bleStatus.enabled });
     // Handed over only when Bluetooth is in play. An accessory found on the IP
     // network already has a network, and offering it another is a write it did
     // not ask for on a device somebody else may also own.
@@ -508,7 +513,7 @@ export class MatterAdapter implements ProtocolAdapter {
 
     const found = await this.controller.discoverCommissionableDevices(
       {},
-      { ble: this.ble.enabled, onIpNetwork: true },
+      { ble: this.bleStatus.enabled, onIpNetwork: true },
       undefined,
       Millis(seconds * 1000),
     );

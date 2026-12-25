@@ -251,6 +251,9 @@ async function main(): Promise<void> {
       log: log.child({ module: 'matter' }),
       ble: config.ADAPTER_MATTER_BLE,
       hciId: config.MATTER_BLE_HCI,
+      // The radio is slower to answer than the adapter is to start, and can be
+      // blocked or unblocked under a running hub.
+      onBluetoothChanged: () => events.emit('hubStatusChanged'),
       // A function, not a value: the home may retype its Wi-Fi password long
       // after this hub booted, and the dispatcher that writes the file rewrites
       // it on every association. Read per pairing, which is once in a while.

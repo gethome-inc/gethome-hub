@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module';
 import type { Environment } from '@matter/main';
 import type { Logger } from '../../logging.js';
 
@@ -52,7 +53,7 @@ export type BleUnavailableReason =
   | 'unsupported-platform'
   /** The optional native module isn't installed, won't load here, or isn't this matter.js's. */
   | 'not-installed'
-  /** It loaded and the adapter did not come up: rfkill, no hardware, no rights. */
+  /** It loaded and there is no radio to use: rfkill, no hardware, no rights, switched off since. */
   | 'no-adapter';
 
 export interface BleStatus {
@@ -69,7 +70,27 @@ export interface BleOptions {
   /** Which HCI adapter, for a machine with more than one. */
   hciId?: number;
   log: Logger;
+  /** Called when the answer changes: the radio came up, or went. */
+  onChange?: () => void;
 }
+
+/** The answer as it stands now, which is not the answer for good. */
+export interface BleRadio {
+  readonly status: BleStatus;
+}
+
+/** What this module needs of noble. */
+interface Noble {
+  readonly state: string;
+  on(event: 'stateChange', heard: (state: string) => void): unknown;
+}
+
+/**
+ * How long the radio may say nothing before that is the answer. A working one
+ * says `poweredOn` within a second of being asked, and one that is missing or
+ * blocked says so sooner.
+ */
+const RADIO_ANSWERS_MS = 10_000;
 
 /**
  * Ask matter.js to add its Node.js BLE backend to this environment.
@@ -92,18 +113,24 @@ export interface BleOptions {
  * optional package that failed to install, noble alone among them, and the
  * backend says nothing of it until somebody pairs. The controller asks for the
  * scanner moments later in any case.
+ *
+ * What comes back is asked again each time it is wanted, because after that it
+ * is the radio's to say (`watchRadio`).
  */
-export async function installBle(environment: Environment, options: BleOptions): Promise<BleStatus> {
-  if (!options.wanted) return { enabled: false, reason: 'off' };
+export async function installBle(environment: Environment, options: BleOptions): Promise<BleRadio> {
+  if (!options.wanted) return { status: { enabled: false, reason: 'off' } };
 
   if (process.platform !== 'linux') {
     return {
-      enabled: false,
-      reason: 'unsupported-platform',
-      detail: `Bluetooth commissioning needs BlueZ, which is Linux only (this is ${process.platform}).`,
+      status: {
+        enabled: false,
+        reason: 'unsupported-platform',
+        detail: `Bluetooth commissioning needs BlueZ, which is Linux only (this is ${process.platform}).`,
+      },
     };
   }
 
+  let noble: Noble;
   try {
     if (options.hciId !== undefined) environment.vars.set('ble.hci.id', options.hciId);
     // Registers the bundle. Named rather than built from a variable so the
@@ -114,18 +141,70 @@ export async function installBle(environment: Environment, options: BleOptions):
     const { Ble } = await import('@matter/main/protocol');
     if (!environment.has(Ble)) throw new Error('it was built for another version of matter.js');
     void environment.get(Ble).scanner;
+    // The one the scanner has just loaded, and not before it: noble reads which
+    // adapter to use as it loads, from what the backend sets first. Required
+    // rather than imported, so that nothing it says is said in between.
+    noble = createRequire(import.meta.url)('@stoprocent/noble') as Noble;
   } catch (error) {
     return {
-      enabled: false,
-      reason: 'not-installed',
-      detail:
-        "This hub's Bluetooth support isn't installed, so it can only take in Matter accessories that " +
-        `are already on the network. (${(error as Error).message})`,
+      status: {
+        enabled: false,
+        reason: 'not-installed',
+        detail:
+          "This hub's Bluetooth support isn't installed, so it can only take in Matter accessories that " +
+          `are already on the network. (${(error as Error).message})`,
+      },
     };
   }
+  return watchRadio(noble, options);
+}
 
-  options.log.info('Matter commissioning can use Bluetooth.');
-  return { enabled: true };
+/**
+ * The radio's own word on whether it can be used, for as long as the hub runs.
+ *
+ * A backend that loaded says nothing about the radio. A Raspberry Pi whose
+ * Bluetooth is blocked, a board that has none and a hub that may not open it
+ * all loaded it, and all answered `bluetooth: true`: a pairing then searched
+ * for its three minutes, for an accessory nothing was listening for, and the
+ * app blamed the accessory. noble has always said which it is, and goes on
+ * looking: a radio that is unblocked an hour later says `poweredOn` then.
+ *
+ * Until it has said anything the answer is `starting`, which is what every app
+ * takes for *in a moment* rather than for a fault.
+ */
+function watchRadio(noble: Noble, options: BleOptions): BleRadio {
+  let status: BleStatus = { enabled: false, reason: 'starting' };
+  const hear = (state: string) => {
+    const on = state === 'poweredOn';
+    if (on ? status.enabled : status.reason === 'no-adapter') return;
+    if (on) {
+      status = { enabled: true };
+      options.log.info('Matter commissioning can use Bluetooth.');
+    } else {
+      const detail =
+        "This hub's Bluetooth radio is off or missing, so it can only take in Matter accessories that " +
+        `are already on the network. (${state})`;
+      status = { enabled: false, reason: 'no-adapter', detail };
+      options.log.warn(detail);
+    }
+    options.onChange?.();
+  };
+  const silence = setTimeout(() => hear('no answer'), RADIO_ANSWERS_MS);
+  silence.unref();
+  noble.on('stateChange', (state) => {
+    clearTimeout(silence);
+    hear(state);
+  });
+  // Already asked by an earlier start of this adapter, and it says a thing once.
+  if (noble.state !== 'unknown') {
+    clearTimeout(silence);
+    hear(noble.state);
+  }
+  return {
+    get status() {
+      return status;
+    },
+  };
 }
 
 /**

@@ -72,6 +72,15 @@ that loaded and never reached this hub's matter.js is `not-installed` too: it is
 asked for by its service, not taken from the import having succeeded. So is one
 whose noble didn't install, since npm can leave out noble alone.
 
+**`no-adapter` is the radio's own word, and it can change.** noble says whether
+the radio is on, blocked, missing or not ours to open, and goes on looking, so
+`installBle` hands back an answer that is read each time rather than one given
+at the start: a radio unblocked under a running hub is there from then on, and
+the `hubStatus` frame says so. Until it has spoken the answer is `starting`, and
+ten seconds of silence is `no-adapter`. A backend that merely loaded used to
+count as Bluetooth, and a pairing on a board without a radio searched for three
+minutes for an accessory nothing was listening for.
+
 It is installed into the matter.js `Environment` **before** the controller is
 constructed. Afterwards it is a transport nothing is holding, and the hub logs
 `BLE is not enabled on this platform` while having perfectly good Bluetooth.
