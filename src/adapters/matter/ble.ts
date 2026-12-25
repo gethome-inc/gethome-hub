@@ -50,7 +50,7 @@ export type BleUnavailableReason =
   | 'off'
   /** Linux only — matter.js's BLE backend is BlueZ, through noble. */
   | 'unsupported-platform'
-  /** The optional native module isn't installed, or won't load here. */
+  /** The optional native module isn't installed, won't load here, or isn't this matter.js's. */
   | 'not-installed'
   /** It loaded and the adapter did not come up: rfkill, no hardware, no rights. */
   | 'no-adapter';
@@ -79,6 +79,14 @@ export interface BleOptions {
  * available and setting the variable is what turns it on. Both happen here,
  * in that order, because the variable is read by a subscription the import
  * installs.
+ *
+ * **Then the environment is asked whether it worked**, because the import
+ * succeeding says nothing about it. The bundle is added to a list that belongs
+ * to the copy of matter.js the backend resolved, and a backend one minor ahead
+ * of `@matter/main` brings a copy of its own: it registered there, nothing ever
+ * read it, and this answered "Bluetooth is available" on a hub that could not
+ * use it. That shipped from 1 November to December 2026, when an update moved
+ * `@matter/nodejs-ble` alone to 0.18.
  */
 export async function installBle(environment: Environment, options: BleOptions): Promise<BleStatus> {
   if (!options.wanted) return { enabled: false, reason: 'off' };
@@ -98,6 +106,8 @@ export async function installBle(environment: Environment, options: BleOptions):
     // optional dependency that did not install is an ordinary outcome here.
     await import('@matter/nodejs-ble');
     environment.vars.set('ble.enable', true);
+    const { Ble } = await import('@matter/main/protocol');
+    if (!environment.has(Ble)) throw new Error('it was built for another version of matter.js');
   } catch (error) {
     return {
       enabled: false,
