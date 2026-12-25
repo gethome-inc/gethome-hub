@@ -497,7 +497,7 @@ anybody's alone. It is a key at all, rather than the floor, because a camera
 shows *people*: a home with somebody staying decides whether they see the
 hallway. Nothing it guards existed before it, so updating takes nothing from
 anybody; it still needs the `member` row to hold it, so it travels with a
-migration (`0019`), the way `hub.ai` did.
+migration (`0021`), the way `hub.ai` did.
 
 **An [API key](#api-keys) may be given `camera.view` too, and only on
 purpose.** Software that watches a camera for the home — somebody at the door,

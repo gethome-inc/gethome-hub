@@ -59,8 +59,9 @@ home; update them in the same change.
   a write under way it would find the folder filling up again, and what that
   write put down would stay on the card for a device that is gone.
 - **Hubs installed from this branch before panels had a `kind` keep an unused
-  `device_web_blocks` table and `<data>/web-blocks/` folder.** `0019` was
-  rewritten in place while nothing released had it — a later `when`, so such a
-  hub runs it again, and `CREATE TABLE IF NOT EXISTS`, so running it twice is
-  harmless — and their panels are installed again by the next run of whatever
-  made them. Nothing reads the old table; it costs a few kilobytes.
+  `device_web_blocks` table and `<data>/web-blocks/` folder.** The migration,
+  `0021` now and `0019` then, was rewritten in place while nothing released had
+  it — a later `when`, so such a hub runs it again, and
+  `CREATE TABLE IF NOT EXISTS`, so running it twice is harmless — and their
+  panels are installed again by the next run of whatever made them. Nothing
+  reads the old table; it costs a few kilobytes.
