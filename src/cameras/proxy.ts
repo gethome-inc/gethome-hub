@@ -89,6 +89,8 @@ const VIEWER_BACKLOG_BYTES = 512 * 1024;
 export class CameraProxy {
   private readonly upstreams = new Map<string, Upstream>();
   private readonly attested = new Map<string, number>();
+  /** Set by `close()`: a stream opened after it would have nobody left to close it. */
+  private closed = false;
   private readonly options: Required<Omit<CameraProxyOptions, 'addressAllowed'>> & {
     addressAllowed: (host: string) => boolean;
   };
@@ -142,7 +144,8 @@ export class CameraProxy {
   /**
    * Streams a camera to `viewer`, sharing the upstream with anybody already
    * watching it. Resolves once the viewer is attached and the multipart
-   * headers are written; throws a `CameraError` before anything is written.
+   * headers are written, or with nothing attached for a viewer who left before
+   * that; throws a `CameraError` before anything is written.
    * The viewer is detached when `onClose` fires (the app went away).
    *
    * `opener` is the API key asking, when it is one. Joining a stream that is
@@ -167,6 +170,8 @@ export class CameraProxy {
       this.refuseOpening(opener);
       const url = this.checkedUrl(target.url);
       await this.attest(url, target.externalId);
+      // Gone while the board was proving itself, so there is nobody to open it for.
+      if (viewer.destroyed) return () => {};
       // Someone else may have started it while this one was being verified,
       // and other streams may have been opened meanwhile, so the room left is
       // asked again before this one takes any of it.
@@ -191,6 +196,14 @@ export class CameraProxy {
         upstream = created;
       }
     }
+    // Asked after every wait and right before `onClose`, with no `await` in
+    // between: a viewer who has already left has already said so, and nothing
+    // would ever take them off — the camera would stream to nobody until it
+    // was switched off, holding one of the hub's few streams.
+    if (viewer.destroyed) {
+      upstream.closeIfUnwatched();
+      return () => {};
+    }
     viewer.writeHead(200, {
       'content-type': `multipart/x-mixed-replace; boundary=${BOUNDARY}`,
       'cache-control': 'no-store',
@@ -208,8 +221,9 @@ export class CameraProxy {
     return () => attached.hangUp(viewer);
   }
 
-  /** Stops every stream — the hub is shutting down. */
+  /** Stops every stream, and opens no more — the hub is shutting down. */
   close(): void {
+    this.closed = true;
     for (const upstream of this.upstreams.values()) upstream.close();
     this.upstreams.clear();
   }
@@ -225,6 +239,7 @@ export class CameraProxy {
    * the same thing: try a still, or try again later.
    */
   private refuseOpening(opener: CameraOpener | undefined): void {
+    if (this.closed) throw new CameraError('camera_busy', 'The hub is shutting down.');
     if (this.upstreams.size >= this.options.maxUpstreams) {
       throw new CameraError('camera_busy', 'The hub is already streaming as many cameras as it relays at once.');
     }
@@ -420,8 +435,15 @@ class Upstream {
 
   async open(): Promise<void> {
     const response = await openRequest(this.url, this.options.connectTimeoutMs, this.options.snapshotTimeoutMs);
+    if (this.closed) {
+      // The hub began shutting down meanwhile, and `close()` had no response to end yet.
+      response.destroy();
+      throw new CameraError('camera_busy', 'The hub is shutting down.');
+    }
     const type = mediaType(response.headers['content-type']);
-    const boundary = /boundary="?([^";]+)"?/i.exec(type)?.[1];
+    // From the header as it was sent: a boundary is compared byte for byte, so
+    // one with a capital in it is never found under `mediaType`'s lower case.
+    const boundary = /boundary="?([^";]+)"?/i.exec(response.headers['content-type'] ?? '')?.[1];
     if (response.statusCode !== 200 || !type.startsWith('multipart/x-mixed-replace') || !boundary) {
       response.destroy();
       throw new CameraError('camera_bad_response', 'The camera did not send a live stream.');
@@ -448,7 +470,18 @@ class Upstream {
 
   remove(viewer: http.ServerResponse): void {
     if (!this.viewers.delete(viewer)) return;
-    if (this.viewers.size === 0) this.close();
+    this.closeIfUnwatched();
+  }
+
+  /**
+   * Closes a stream nobody is watching — but not one still being opened. A
+   * second viewer can join and leave before the camera has answered the first,
+   * and closing then would find no response to end: the stream would arrive
+   * afterwards, on an upstream already forgotten, and nothing could close it.
+   * Whoever is opening it asks again once it is open.
+   */
+  closeIfUnwatched(): void {
+    if (this.viewers.size === 0 && this.response) this.close();
   }
 
   /** Ends one viewer's response and lets it go; the rest carry on. */

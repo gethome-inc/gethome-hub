@@ -17,13 +17,23 @@ interface Camera {
   port: number;
   /** How many requests reached /stream — one upstream per stream is the point. */
   streamRequests: number;
+  /** How many of them it is still answering: what the hub has not let go of. */
+  streamsOpen: number;
   close(): Promise<void>;
 }
 
 async function startCamera(
-  options: { id?: string; redirect?: boolean; html?: boolean; slowIdMs?: number } = {},
+  options: {
+    id?: string;
+    redirect?: boolean;
+    html?: boolean;
+    slowIdMs?: number;
+    slowStreamMs?: number;
+    boundary?: string;
+  } = {},
 ): Promise<Camera> {
-  const state = { streamRequests: 0 };
+  const boundary = options.boundary ?? 'gethome-frame';
+  const state = { streamRequests: 0, streamsOpen: 0 };
   const server = http.createServer((request, response) => {
     if (request.url === '/gethome/id') {
       setTimeout(() => {
@@ -44,12 +54,20 @@ async function startCamera(
     }
     if (request.url === '/stream') {
       state.streamRequests += 1;
-      response.writeHead(200, { 'content-type': 'multipart/x-mixed-replace;boundary=gethome-frame' });
-      const timer = setInterval(() => {
-        response.write(`\r\n--gethome-frame\r\nContent-Type: image/jpeg\r\nContent-Length: ${String(JPEG.length)}\r\n\r\n`);
-        response.write(JPEG);
-      }, 20);
-      request.on('close', () => clearInterval(timer));
+      state.streamsOpen += 1;
+      let timer: NodeJS.Timeout | undefined;
+      const answer = setTimeout(() => {
+        response.writeHead(200, { 'content-type': `multipart/x-mixed-replace;boundary=${boundary}` });
+        timer = setInterval(() => {
+          response.write(`\r\n--${boundary}\r\nContent-Type: image/jpeg\r\nContent-Length: ${String(JPEG.length)}\r\n\r\n`);
+          response.write(JPEG);
+        }, 20);
+      }, options.slowStreamMs ?? 0);
+      response.on('close', () => {
+        state.streamsOpen -= 1;
+        clearTimeout(answer);
+        clearInterval(timer);
+      });
       return;
     }
     response.writeHead(404);
@@ -62,6 +80,9 @@ async function startCamera(
     port,
     get streamRequests() {
       return state.streamRequests;
+    },
+    get streamsOpen() {
+      return state.streamsOpen;
     },
     close: () =>
       new Promise<void>((resolve) => {
@@ -127,6 +148,15 @@ function ask(url: string): Promise<{ status: number; body: string; request: http
     request.on('error', reject);
   });
 }
+
+/** Asks for a stream and hands back how to leave, for somebody who does not wait to see it. */
+function glance(url: string): () => void {
+  const request = http.get(url, (response) => response.resume());
+  request.on('error', () => {});
+  return () => request.destroy();
+}
+
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /** Waits for something the proxy does once a viewer has gone. */
 async function until(condition: () => boolean): Promise<void> {
@@ -298,6 +328,91 @@ describe('camera proxy', () => {
         server.closeAllConnections();
         server.close(() => resolve());
       });
+    }
+  });
+
+  /**
+   * Opening a camera takes a second or more on a small board, and people leave
+   * a page sooner than that. A viewer who has gone before there was a stream
+   * to take them off is one nobody will ever take off, so the hub has to
+   * notice by itself: once while the board proves itself, once while it opens.
+   */
+  it.each([
+    ['the board had proved itself', { slowIdMs: 200 }, 0],
+    ['the camera had answered', { slowStreamMs: 200 }, 1],
+  ])('lets go of a camera whose viewer left before %s', async (_when, slow, asked) => {
+    const small = await startCamera(slow);
+    const viewer = await startViewerServer(proxy, { key: 'd/1/live', externalId: 'porch-cam', url: `${small.url}/stream` });
+    try {
+      const leave = glance(viewer.url);
+      await pause(80);
+      leave();
+      // Past the moment the board would have answered.
+      await pause(300);
+      expect(proxy.streaming).toBe(0);
+      expect(small.streamsOpen).toBe(0);
+      // A board that proved itself to nobody is not asked for its one stream.
+      expect(small.streamRequests).toBe(asked);
+    } finally {
+      await viewer.close();
+      await small.close();
+    }
+  });
+
+  it('keeps a stream it is still opening when somebody joins it and leaves', async () => {
+    const small = await startCamera({ slowStreamMs: 300 });
+    const target = { key: 'd/1/live', externalId: 'porch-cam', url: `${small.url}/stream` };
+    const viewer = await startViewerServer(proxy, target);
+    try {
+      const first = frames(viewer.url, 2);
+      await until(() => small.streamRequests === 1);
+      // The camera has been asked and has not answered: joined, and gone again.
+      const leave = glance(viewer.url);
+      await pause(80);
+      leave();
+      const { frames: got, request } = await first;
+      expect(got).toHaveLength(2);
+      // Still counted, and still the hub's to close.
+      expect(proxy.streaming).toBe(1);
+      expect(small.streamRequests).toBe(1);
+      request.destroy();
+      await until(() => proxy.streaming === 0 && small.streamsOpen === 0);
+    } finally {
+      await viewer.close();
+      await small.close();
+    }
+  });
+
+  it.each([
+    ['the board was proving itself', { slowIdMs: 150 }],
+    ['the camera was answering', { slowStreamMs: 150 }],
+  ])('opens nothing once it is closed, not even a stream asked for while %s', async (_when, slow) => {
+    const small = await startCamera(slow);
+    const viewer = await startViewerServer(proxy, { key: 'd/1/live', externalId: 'porch-cam', url: `${small.url}/stream` });
+    try {
+      const asked = ask(viewer.url);
+      await pause(60);
+      proxy.close();
+      expect(await asked).toMatchObject({ status: 502, body: 'camera_busy' });
+      expect(proxy.streaming).toBe(0);
+      await until(() => small.streamsOpen === 0);
+      expect(await ask(viewer.url)).toMatchObject({ status: 502, body: 'camera_busy' });
+    } finally {
+      await viewer.close();
+      await small.close();
+    }
+  });
+
+  it('reads a stream whose boundary has capitals in it', async () => {
+    const small = await startCamera({ boundary: 'BoundaryString' });
+    const viewer = await startViewerServer(proxy, { key: 'd/1/live', externalId: 'porch-cam', url: `${small.url}/stream` });
+    try {
+      const { frames: got, request } = await frames(viewer.url, 2);
+      expect(got.map((frame) => frame.equals(JPEG))).toEqual([true, true]);
+      request.destroy();
+    } finally {
+      await viewer.close();
+      await small.close();
     }
   });
 

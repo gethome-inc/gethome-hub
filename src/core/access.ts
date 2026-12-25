@@ -385,7 +385,7 @@ export const BUILTIN_ROLES = [
      * all, rather than the floor, because a camera shows *people*: a home
      * that has somebody staying decides whether they see the hallway, and
      * Guest starts without it. It reaches homes that already exist through
-     * migration `0019`, the way `hub.ai` travelled in `0006`.
+     * migration `0021`, the way `hub.ai` travelled in `0006`.
      */
     permissions: [
       'device.edit',

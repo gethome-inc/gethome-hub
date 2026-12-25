@@ -39,7 +39,7 @@ export interface MqttAdapterOptions {
   username?: string;
   password?: string;
   log: Logger;
-  /** The clock a device's heartbeat is judged by. Tests set it. */
+  /** The clock a device's heartbeat is judged by, `HeartbeatWatch`'s own when absent. Tests set it. */
   now?: () => number;
 }
 
@@ -93,7 +93,7 @@ export class MqttAdapter implements ProtocolAdapter {
   private sweepTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(private readonly options: MqttAdapterOptions) {
-    this.heartbeats = new HeartbeatWatch(options.now ?? Date.now);
+    this.heartbeats = new HeartbeatWatch(options.now);
   }
 
   async start(bus: AdapterBus): Promise<void> {

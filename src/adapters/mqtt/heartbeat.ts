@@ -48,8 +48,26 @@ export class HeartbeatWatch {
   private readonly heard = new Map<string, number>();
   /** Devices already reported quiet, so a silence is reported once. */
   private readonly quiet = new Set<string>();
+  /**
+   * Devices last said to be offline — by a silence or by their will — and not
+   * heard from since: the ones a live message has something to put right for.
+   * Not `quiet`, which a new broker connection clears so that a silence can be
+   * reported again. Read from there, a device that never publishes `online`
+   * stayed offline for good while it was speaking, if the connection had been
+   * down for longer than its allowance.
+   */
+  private readonly away = new Set<string>();
 
-  constructor(private readonly now: () => number = Date.now) {}
+  /**
+   * @param now The clock, in milliseconds, from a start of its own — **never
+   *   the time of day**. A Pi has no clock of its own: after a power cut it
+   *   starts from the time it last saved and steps forward by the length of
+   *   the outage once it reaches a time server, which can be minutes after the
+   *   hub came up, when its router took longer to start. Read against that,
+   *   every device here has been silent for the whole outage, and all of them
+   *   would be called offline at once.
+   */
+  constructor(private readonly now: () => number = () => performance.now()) {}
 
   /**
    * The device said how often it speaks. `live` is false for a retained copy.
@@ -63,17 +81,23 @@ export class HeartbeatWatch {
   }
 
   /**
-   * Anything else the device published. True when it had been reported quiet
-   * and this, arriving live, says it is there after all.
+   * Anything else the device published. True when it had been said to be
+   * offline and this, arriving live, says it is there after all.
    */
   heardFrom(deviceId: string, live: boolean): boolean {
     if (!live || !this.every.has(deviceId)) return false;
     this.heard.set(deviceId, this.now());
-    return this.quiet.delete(deviceId);
+    this.quiet.delete(deviceId);
+    return this.away.delete(deviceId);
   }
 
-  /** Its will said it went: already offline, and nothing for a silence to report. */
+  /**
+   * Its will said it went: already offline, and nothing for a silence to
+   * report. Remembered even before its heartbeat is, since the broker hands
+   * back what it retained in no particular order.
+   */
   wentOffline(deviceId: string): void {
+    this.away.add(deviceId);
     if (this.every.has(deviceId)) this.quiet.add(deviceId);
   }
 
@@ -82,6 +106,7 @@ export class HeartbeatWatch {
     this.every.delete(deviceId);
     this.heard.delete(deviceId);
     this.quiet.delete(deviceId);
+    this.away.delete(deviceId);
   }
 
   /**
@@ -104,6 +129,7 @@ export class HeartbeatWatch {
       const since = this.heard.get(deviceId) ?? now;
       if (now - since > Math.max(ALLOWANCE * every, MIN_ALLOWANCE_MS)) {
         this.quiet.add(deviceId);
+        this.away.add(deviceId);
         silent.push(deviceId);
       }
     }

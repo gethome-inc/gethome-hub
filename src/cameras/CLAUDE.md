@@ -42,17 +42,25 @@ the fetch in *What leaves the hub*. Update them in the same change.
 - **`node:http`, not `fetch`.** `fetch` follows redirects and pools
   connections; here no redirect is followed (a 3xx is `camera_bad_response`),
   every request gets a fresh socket (`agent: false`), and the app's
-  `Authorization` is never passed on. Only `image/jpeg` is relayed as a still
-  (2 MB, 5 s) and only `multipart/x-mixed-replace` as a stream (1 MB a part,
-  3 s to connect, 10 s of silence closes it).
+  `Authorization` is never passed on. A stream's `boundary` is read from the
+  header as it was sent: it is compared byte for byte, and lower-casing it with
+  the type made a camera whose boundary has a capital open and show nothing.
+  Only `image/jpeg` is relayed as a still (2 MB, 5 s) and only
+  `multipart/x-mixed-replace` as a stream (1 MB a part, 3 s to connect, 10 s of
+  silence closes it).
 - **One upstream per stream, because a small camera serves one client.** The
   first viewer opens it; later viewers attach to it; frames are re-framed under
   the hub's own boundary (`gethomeframe`) so nothing of the camera's headers
   reaches an app; a viewer more than `VIEWER_BACKLOG_BYTES` behind skips frames
-  instead of holding the rest; the last viewer leaving closes it. At most
-  `maxUpstreams` (4) at once — `camera_busy`, the one refusal that is a `409`
-  (`cameraStatus`); everything else the camera did is a `502`. Nothing is
-  written to disk.
+  instead of holding the rest; the last viewer leaving closes it. **Leaving can
+  come before there is anything to leave**: proving a board and opening its
+  stream take a second or more, a viewer who goes in that time has already
+  fired the `close` nobody was listening for, and a stream opened for them ran
+  until the camera was switched off. So `watch()` asks `viewer.destroyed` after
+  every wait, and `closeIfUnwatched` leaves a stream still being opened to
+  whoever is opening it. At most `maxUpstreams` (4) at once — `camera_busy`, the
+  one refusal that is a `409` (`cameraStatus`); everything else the camera did
+  is a `502`. Nothing is written to disk.
 - **`X-Content-Type-Options: nosniff` on the stream is load-bearing, and the
   framing is not what makes a picture late.** `URLSession` parses
   `multipart/x-mixed-replace` itself, and unless the response says `nosniff`
@@ -92,6 +100,16 @@ the fetch in *What leaves the hub*. Update them in the same change.
   asks before every frame, as the event socket asks a key before every frame,
   for a key that expires, is paused or loses `camera.view`, or a role that
   loses it. A viewer refused there is hung up, and nobody else is.
+- **The hub's own shutdown ends every stream first, in `preClose`.** Fastify
+  runs `onClose` only after every answer still being sent has finished, and a
+  live stream never does — so with somebody watching, stopping the hub waited
+  for them until systemd killed it, before it had written its last states and
+  readings. `close()` also refuses every later opening, one whose board is
+  still proving itself included, with `camera_busy`. And every answer still
+  being made when the hub begins to close, a still among them, says
+  `connection: close` (the live route's refusal by itself, the rest by an
+  `onSend` hook in `server.ts`), because a connection kept alive after it holds
+  the server open for more than a minute.
 - **`describe()` is read by `GET /hub`**, which is the installer's health check
   and must never throw — keep it a constant. `maxStreamsPerKey` is the per-key
   limit above, and a hub without it lets no key watch a camera at all.

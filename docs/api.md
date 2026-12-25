@@ -497,7 +497,7 @@ anybody's alone. It is a key at all, rather than the floor, because a camera
 shows *people*: a home with somebody staying decides whether they see the
 hallway. Nothing it guards existed before it, so updating takes nothing from
 anybody; it still needs the `member` row to hold it, so it travels with a
-migration (`0019`), the way `hub.ai` did.
+migration (`0021`), the way `hub.ai` did.
 
 **An [API key](#api-keys) may be given `camera.view` too, and only on
 purpose.** Software that watches a camera for the home — somebody at the door,
@@ -3201,7 +3201,8 @@ archive library on a 512 MB board, and every byte is checked as it is decoded.
   html, css, js, json, txt, svg, png, jpeg, gif, webp, woff2 — and none under
   `_app/`, which is where the apps serve their own theme and fonts inside a
   panel;
-- strict base64, and no path twice.
+- strict base64, no path twice, and no name that is both a file and a folder
+  (`a.js` beside `a.js/b.js`).
 
 Any of those is `400 invalid_panel` with a `message` saying which. Past them, a
 device holds four panels of every kind together (`409 too_many_panels` —
@@ -3308,7 +3309,9 @@ and the stream ten seconds of silence before it is closed. Anything else is
 hub opens one connection per stream and hands every frame to everybody watching,
 re-framed in its own multipart; a viewer that falls behind skips frames rather
 than holding the others back. The upstream closes when the last viewer leaves.
-`maxStreams` cameras stream at once (four); one more is `409 camera_busy`.
+`maxStreams` cameras stream at once (four); one more is `409 camera_busy`, and
+so is one still being opened when the hub begins to shut down, which ends every
+stream it has.
 **Nothing is recorded** — frames pass through memory and are gone.
 
 **An API key gets fewer of those streams than a person does**, because it
