@@ -67,7 +67,10 @@ so a hub whose BLE stack did not install must still start, run Matter over IP,
 and say so. `installBle()` resolves every failure to a named reason —
 `unsupported-platform`, `not-installed`, `no-adapter` — which reaches
 `GET /hub` as `matter.bluetoothReason`, because "Bluetooth is off", "this hub
-has none" and "it is blocked" send a person to three different places.
+has none" and "it is blocked" send a person to three different places. A backend
+that loaded and never reached this hub's matter.js is `not-installed` too: it is
+asked for by its service, not taken from the import having succeeded. So is one
+whose noble didn't install, since npm can leave out noble alone.
 
 It is installed into the matter.js `Environment` **before** the controller is
 constructed. Afterwards it is a transport nothing is holding, and the hub logs
@@ -368,8 +371,8 @@ than on the one it was written on:
 ## Version pinning
 
 matter.js's API is still evolving; the dependency is pinned to a minor
-(`~0.17.x`) and everything matter.js-specific is confined to
-`src/adapters/matter/`. If the adapter cannot start (missing IPv6, port
+(`~0.17.x`), its Bluetooth backend to the very same version, and everything
+matter.js-specific is confined to `src/adapters/matter/`. If the adapter cannot start (missing IPv6, port
 conflicts), the hub logs it, records an activity entry, and keeps serving
 Zigbee/MQTT devices.
 

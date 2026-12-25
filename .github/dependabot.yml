@@ -39,6 +39,13 @@ updates:
       - dependency-name: "@project-chip/matter.js"
         update-types:
           ["version-update:semver-major", "version-update:semver-minor"]
+      # The Bluetooth backend moves with the two above or not at all. Left out
+      # of this list it went to 0.18 alone, brought a second copy of matter.js
+      # with it and registered itself there, where the hub never looks
+      # (test/matter-ble.test.ts).
+      - dependency-name: "@matter/nodejs-ble"
+        update-types:
+          ["version-update:semver-major", "version-update:semver-minor"]
 
   - package-ecosystem: github-actions
     directory: "/"
