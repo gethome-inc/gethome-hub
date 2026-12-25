@@ -49,7 +49,16 @@ export class HeartbeatWatch {
   /** Devices already reported quiet, so a silence is reported once. */
   private readonly quiet = new Set<string>();
 
-  constructor(private readonly now: () => number = Date.now) {}
+  /**
+   * @param now The clock, in milliseconds, from a start of its own — **never
+   *   the time of day**. A Pi has no clock of its own: after a power cut it
+   *   starts from the time it last saved and steps forward by the length of
+   *   the outage once it reaches a time server, which can be minutes after the
+   *   hub came up, when its router took longer to start. Read against that,
+   *   every device here has been silent for the whole outage, and all of them
+   *   would be called offline at once.
+   */
+  constructor(private readonly now: () => number = () => performance.now()) {}
 
   /**
    * The device said how often it speaks. `live` is false for a retained copy.

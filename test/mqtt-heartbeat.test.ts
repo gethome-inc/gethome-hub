@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { pino } from 'pino';
 import { MqttAdapter } from '../src/adapters/mqtt/adapter.js';
 import { HeartbeatWatch, readHeartbeat } from '../src/adapters/mqtt/heartbeat.js';
@@ -101,8 +101,8 @@ describe('HeartbeatWatch', () => {
   });
 });
 
-/** The adapter with a fake bus and broker, and a clock the test moves. */
-function harness() {
+/** The adapter with a fake bus and broker, and a clock the test moves — or, with `ownClock`, the one it runs on. */
+function harness({ ownClock = false } = {}) {
   let now = 1_000_000;
   const reachability: Array<{ deviceId: string; reachable: boolean }> = [];
   const bus: AdapterBus = {
@@ -114,7 +114,7 @@ function harness() {
     commandFailed: () => {},
     activity: () => {},
   };
-  const adapter = new MqttAdapter({ mqttUrl: 'mqtt://unused', log: pino({ level: 'silent' }), now: () => now });
+  const adapter = new MqttAdapter({ mqttUrl: 'mqtt://unused', log: pino({ level: 'silent' }), ...(ownClock ? {} : { now: () => now }) });
   const published: Array<{ topic: string; payload: string }> = [];
   Object.assign(adapter as unknown as { bus: AdapterBus; client: unknown }, {
     bus,
@@ -179,6 +179,25 @@ describe('MQTT heartbeats', () => {
       h.sweep();
     }
     expect(h.reachability.every((entry) => entry.reachable)).toBe(true);
+  });
+
+  /**
+   * A Pi after a power cut runs on the time it saved until it reaches a time
+   * server, and then the time of day jumps by however long the power was off.
+   * That is not a silence.
+   */
+  it('is not fooled by the time of day being set while it runs', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const h = harness({ ownClock: true });
+      h.message('gethome/discovery/motion-led/config', discovery);
+      h.message('gethome/device/motion-led/heartbeat', '60');
+      vi.setSystemTime(Date.now() + 3 * 3_600_000);
+      h.sweep();
+      expect(h.reachability).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('leaves a device without a heartbeat to its will, as before', () => {
