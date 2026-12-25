@@ -17,13 +17,23 @@ interface Camera {
   port: number;
   /** How many requests reached /stream — one upstream per stream is the point. */
   streamRequests: number;
+  /** How many of them it is still answering: what the hub has not let go of. */
+  streamsOpen: number;
   close(): Promise<void>;
 }
 
 async function startCamera(
-  options: { id?: string; redirect?: boolean; html?: boolean; slowIdMs?: number } = {},
+  options: {
+    id?: string;
+    redirect?: boolean;
+    html?: boolean;
+    slowIdMs?: number;
+    slowStreamMs?: number;
+    boundary?: string;
+  } = {},
 ): Promise<Camera> {
-  const state = { streamRequests: 0 };
+  const boundary = options.boundary ?? 'gethome-frame';
+  const state = { streamRequests: 0, streamsOpen: 0 };
   const server = http.createServer((request, response) => {
     if (request.url === '/gethome/id') {
       setTimeout(() => {
@@ -44,12 +54,20 @@ async function startCamera(
     }
     if (request.url === '/stream') {
       state.streamRequests += 1;
-      response.writeHead(200, { 'content-type': 'multipart/x-mixed-replace;boundary=gethome-frame' });
-      const timer = setInterval(() => {
-        response.write(`\r\n--gethome-frame\r\nContent-Type: image/jpeg\r\nContent-Length: ${String(JPEG.length)}\r\n\r\n`);
-        response.write(JPEG);
-      }, 20);
-      request.on('close', () => clearInterval(timer));
+      state.streamsOpen += 1;
+      let timer: NodeJS.Timeout | undefined;
+      const answer = setTimeout(() => {
+        response.writeHead(200, { 'content-type': `multipart/x-mixed-replace;boundary=${boundary}` });
+        timer = setInterval(() => {
+          response.write(`\r\n--${boundary}\r\nContent-Type: image/jpeg\r\nContent-Length: ${String(JPEG.length)}\r\n\r\n`);
+          response.write(JPEG);
+        }, 20);
+      }, options.slowStreamMs ?? 0);
+      response.on('close', () => {
+        state.streamsOpen -= 1;
+        clearTimeout(answer);
+        clearInterval(timer);
+      });
       return;
     }
     response.writeHead(404);
@@ -62,6 +80,9 @@ async function startCamera(
     port,
     get streamRequests() {
       return state.streamRequests;
+    },
+    get streamsOpen() {
+      return state.streamsOpen;
     },
     close: () =>
       new Promise<void>((resolve) => {
@@ -298,6 +319,19 @@ describe('camera proxy', () => {
         server.closeAllConnections();
         server.close(() => resolve());
       });
+    }
+  });
+
+  it('reads a stream whose boundary has capitals in it', async () => {
+    const small = await startCamera({ boundary: 'BoundaryString' });
+    const viewer = await startViewerServer(proxy, { key: 'd/1/live', externalId: 'porch-cam', url: `${small.url}/stream` });
+    try {
+      const { frames: got, request } = await frames(viewer.url, 2);
+      expect(got.map((frame) => frame.equals(JPEG))).toEqual([true, true]);
+      request.destroy();
+    } finally {
+      await viewer.close();
+      await small.close();
     }
   });
 

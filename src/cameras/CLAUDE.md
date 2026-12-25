@@ -42,9 +42,12 @@ the fetch in *What leaves the hub*. Update them in the same change.
 - **`node:http`, not `fetch`.** `fetch` follows redirects and pools
   connections; here no redirect is followed (a 3xx is `camera_bad_response`),
   every request gets a fresh socket (`agent: false`), and the app's
-  `Authorization` is never passed on. Only `image/jpeg` is relayed as a still
-  (2 MB, 5 s) and only `multipart/x-mixed-replace` as a stream (1 MB a part,
-  3 s to connect, 10 s of silence closes it).
+  `Authorization` is never passed on. A stream's `boundary` is read from the
+  header as it was sent: it is compared byte for byte, and lower-casing it with
+  the type made a camera whose boundary has a capital open and show nothing.
+  Only `image/jpeg` is relayed as a still (2 MB, 5 s) and only
+  `multipart/x-mixed-replace` as a stream (1 MB a part, 3 s to connect, 10 s of
+  silence closes it).
 - **One upstream per stream, because a small camera serves one client.** The
   first viewer opens it; later viewers attach to it; frames are re-framed under
   the hub's own boundary (`gethomeframe`) so nothing of the camera's headers

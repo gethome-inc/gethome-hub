@@ -421,7 +421,9 @@ class Upstream {
   async open(): Promise<void> {
     const response = await openRequest(this.url, this.options.connectTimeoutMs, this.options.snapshotTimeoutMs);
     const type = mediaType(response.headers['content-type']);
-    const boundary = /boundary="?([^";]+)"?/i.exec(type)?.[1];
+    // From the header as it was sent: a boundary is compared byte for byte, so
+    // one with a capital in it is never found under `mediaType`'s lower case.
+    const boundary = /boundary="?([^";]+)"?/i.exec(response.headers['content-type'] ?? '')?.[1];
     if (response.statusCode !== 200 || !type.startsWith('multipart/x-mixed-replace') || !boundary) {
       response.destroy();
       throw new CameraError('camera_bad_response', 'The camera did not send a live stream.');
