@@ -339,11 +339,14 @@ export function createAnthropicTransport(options: ChatTransportOptions): ChatTra
        * stays where it was, and the next one joins it as the same user turn.
        */
       if (response.stop_reason === 'refusal') {
+        // The details are a union, one shape for each way of stopping, and only
+        // a refusal's has a category.
+        const details = response.stop_details;
         return {
           said: '',
           calls: [],
           stop: 'refusal',
-          refusal: refusalSentence(response.stop_details?.category),
+          refusal: refusalSentence(details?.type === 'refusal' ? details.category : null),
         };
       }
 
