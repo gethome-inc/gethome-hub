@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { pino } from 'pino';
 import { eq } from 'drizzle-orm';
 import { emptyState, mergeState, type EndpointState, type HubCommand } from '../src/schema/index.js';
@@ -1231,19 +1231,36 @@ describe('whether a rule is working', () => {
       actions: [{ kind: 'logActivity', message: 'tick' }],
     });
 
-    for (let index = 0; index < 6; index += 1) {
-      registry.report(meterId, 1, { onOff: index % 2 === 1 });
-      await settle(3);
-      now += 1_000;
-    }
-    // Six firings, one frame so far: the first, at once.
-    expect(runs).toHaveLength(6);
-    expect(heard).toHaveLength(1);
+    // The throttle reads the process's clock, not the home's — `Date.now()`
+    // and a timer — so that is the one held still here and moved by hand.
+    // Left running, the test raced it: on a loaded machine six firings
+    // outlast the forty milliseconds, and catch-ups went out mid-loop.
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    try {
+      for (let index = 0; index < 6; index += 1) {
+        registry.report(meterId, 1, { onOff: index % 2 === 1 });
+        // In place of `settle`, whose timer is fake now: this lets the firing
+        // finish, then moves the clock on five milliseconds.
+        await vi.advanceTimersByTimeAsync(5);
+        now += 1_000;
+      }
+      // Six firings inside one window, one frame so far: the first, at once.
+      expect(runs).toHaveLength(6);
+      expect(heard).toHaveLength(1);
 
-    await new Promise((resolve) => setTimeout(resolve, 80));
-    // …and one catch-up carrying the rule as it is now, not five more.
-    expect(heard).toHaveLength(2);
-    expect(heard[1]).toMatchObject({ automationId: id, status: { today: { runs: 6 } } });
+      await vi.advanceTimersByTimeAsync(40);
+      // …and one catch-up carrying the rule as it is now, not five more. The
+      // count alone cannot say when that was read — a frame holds the book's
+      // own `today`, which goes on counting — so the last run has to be the
+      // sixth.
+      expect(heard).toHaveLength(2);
+      expect(heard[1]).toMatchObject({
+        automationId: id,
+        status: { today: { runs: 6 }, lastRun: { at: runs.at(-1)?.at } },
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('is written down on a flush, never per firing, and read back by the next boot', async () => {

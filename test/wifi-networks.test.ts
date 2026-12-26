@@ -80,7 +80,7 @@ describe.skipIf(!handle)('the Wi-Fi network routes', () => {
   let app: FastifyInstance;
   let dataDir: string;
   let m: Machine;
-  let stopWatching: (() => void) | undefined;
+  let stopWatching: (() => Promise<void>) | undefined;
   let ownerToken: string;
   let memberToken: string;
   const scratch: string[] = [];
@@ -185,8 +185,12 @@ describe.skipIf(!handle)('the Wi-Fi network routes', () => {
     memberToken = (joined.json() as { token: string }).token;
   });
 
-  afterEach(() => {
-    stopWatching?.();
+  afterEach(async () => {
+    // Every test shares one data directory, and the script looks for a
+    // request again before it leaves: a run still finishing this test's
+    // change would answer the next test's. Waited for here, it is over
+    // before the machine is staged again and the next test starts.
+    await stopWatching?.();
     stopWatching = undefined;
     stage();
   });
