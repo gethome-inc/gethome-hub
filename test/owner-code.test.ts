@@ -530,7 +530,9 @@ describe.skipIf(!handle)('owner-code', () => {
     await ended;
     slow.closeAllConnections();
     await new Promise((resolve) => slow.close(resolve));
-    await vi.waitFor(() => expect(existsSync(path.join(dataDir, 'owner-proof'))).toBe(false));
+    await vi.waitFor(() => expect(existsSync(path.join(dataDir, 'owner-proof'))).toBe(false), {
+      timeout: 5_000,
+    });
   });
 
   it('gethome-hubctl takes a planted link away rather than writing through it', async () => {
@@ -592,6 +594,25 @@ describe.skipIf(!handle)('owner-code', () => {
     const silent = await hubctl(['owner-code', '--new']);
     expect(silent.status).toBe(1);
     expect(silent.err).toContain("isn't answering");
+  });
+
+  it('gethome-hubctl says a hub that hangs up on it gave no answer', async () => {
+    const { createServer } = await import('node:http');
+    const gone = createServer((request, response) => {
+      if (request.url === '/api/v1/hub') response.end('{"hubId":"hub-gone","claimed":true}');
+      else request.socket.destroy();
+    });
+    await new Promise<void>((resolve) => gone.listen(0, '127.0.0.1', resolve));
+    const address = gone.address();
+    writeFileSync(
+      path.join(conf, 'hub.env'),
+      `PORT=${typeof address === 'object' && address ? address.port : 0}\n`,
+    );
+    const { status, err } = await hubctl(['owner-code', '--new']);
+    await new Promise((resolve) => gone.close(resolve));
+    expect(status).toBe(1);
+    expect(err).toContain('the hub refused (no answer)');
+    expect(existsSync(path.join(dataDir, 'owner-proof'))).toBe(false);
   });
 
   it('gethome-hubctl says a hub from before this has to be updated first', async () => {

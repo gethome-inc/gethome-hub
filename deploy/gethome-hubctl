@@ -423,6 +423,8 @@ owner_answer() {
     echo "gethome-hubctl: couldn't write to ${DATA_DIR} as ${HUB_USER}, which is how the hub knows this is its own machine. Run it with sudo; if that is how it was run, see: gethome-hubctl status" >&2
     return 1
   fi
+  # What curl prints of a hub that never answered is `000`, which is no status.
+  [[ $asked -eq 0 ]] || said=""
   status="${said##*$'\n'}"
   said="${said%$'\n'*}"
   case "$status" in
