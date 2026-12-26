@@ -473,6 +473,27 @@ There is no web search, for the reason the automations agent has none: an
 assistant for one house has nothing to look up, and leaving it out is a plainer
 promise than a paragraph asking the model not to search.
 
+### Two more, for an app that draws cards
+
+A message may say `draws: ["panel"]` ([api.md](api.md#cards-in-a-conversation-draws)),
+and then the assistant has two tools more. Without it neither exists, and the
+prompt is the one there was before, to the byte: an app from before cards would
+meet a row it has no face for.
+
+**`show_panel`** puts a small live card in the conversation, made of the same kit
+every panel is ([panels.md](panels.md)): last night's temperature, three rooms
+beside each other, a lamp to go on working. The card reads the home by itself, so
+the model writes `signal="temperature"` and never a number it might have wrong —
+a hundred tokens for a chart it does not have the data for. Its description
+carries the kit in brief, some seven hundred tokens, and the checker's answer
+teaches the rest. What it shows belongs to the conversation (`chat`), and what
+should stay is the panels agent's.
+
+**`read_history`** is the figures behind such a chart — a couple of dozen of them,
+in the units people use — because the words are still the answer. The prompt says
+so twice: a card is read by people who are listening, or scrolling, or using a
+screen reader, and by this conversation itself when it is picked up again.
+
 ## The handoff
 
 The assistant does not write automations. It hands the job to the agent that
@@ -1041,12 +1062,18 @@ files before chasing anything else.
 
 ## The registry, and the third agent
 
-`src/ai/agents/registry.ts` is a table with one entry today, and it is a table
-because of the entries that are not there yet. With a tool per agent, a third
-means a new tool, a new paragraph in the system prompt naming it, and a release
-of both apps before anybody can reach it. With one `delegate` tool whose
-description is **generated** from this table, a third agent is one entry — the
-model is told about it in the same breath as the others, and no app changes.
+`src/ai/agents/registry.ts` is a table with two entries: the automations agent,
+and the one that makes [panels](panels.md). It was a table when there was one,
+because of the entry that was not there yet. With a tool per agent, a third means
+a new tool and a new paragraph in the system prompt naming it. With one
+`delegate` tool whose description is **generated** from this table, a third agent
+is one entry, and the model is told about it in the same breath as the others.
+
+**What the third one taught is that an app still has to know the agent.** The
+handoff card draws whoever it names, but a question is answered on that agent's
+own page, and an app without one shows a card nobody can answer. So an entry may
+say what an app has to draw for it to be offered at all (`draws`), and the panels
+agent is only ever handed a job by a conversation whose app said so.
 
 An entry keeps three rules. `start` and `resume` are both required, because a
 job and a follow-up to it are two different things and an agent that could only

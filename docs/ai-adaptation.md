@@ -582,6 +582,20 @@ pictures send more,
 because they have to, and the [privacy policy](https://gethome.me/privacy#ai)
 lists what each of them sends.
 
+## What it says about a panel
+
+A run ends with a second, optional judgement: whether the page an app draws by
+itself — a switch, sliders, a chart for every reading, a row for every setting —
+does this device justice, or whether a [panel](panels.md) made for it would. Where
+it would, `submit_mapping` takes a `panel` beside the descriptor: a title, a
+sentence for the owner, and a brief for the agent that would make it. It is on the
+device as `recognition.panel`, and that is all that happens: nothing is made, or
+spent, until somebody asks.
+
+It is kept in a column of its own and never in the descriptor, which is a strict
+document an older build has to go on reading after a rollback; and advice that
+isn't shaped right is dropped rather than costing the mapping it came with.
+
 ## What the agent produces: MappingDescriptor
 
 The agent must submit a **declarative** document through the `submit_mapping`

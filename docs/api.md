@@ -259,7 +259,7 @@ than no button.
 
 | Method & path | Needs | Notes |
 |---|---|---|
-| `GET /hub` | — | `{hubId, name, version, build?, apiVersion, claimed, zigbee: {enabled, connected}, radio: {budget, mode, matter, canRunBoth}}`. `name` is the home's name — see [below](#the-hubs-name-is-the-homes-name). `build` is CI's stamp (`<version>-<sha>-<branch>`) and names the release directory on the machine — `version` alone reads the same before and after an update, so it can't answer "did my update land?". Absent on a hub built from source. `zigbee.connected` is Zigbee2MQTT's bridge reporting itself online, not merely that the broker is up, so an app can say "plug a coordinator in" instead of showing an empty section; `zigbee.problem` is [below](#why-zigbee-is-down-zigbeeproblem); `zigbee.permitJoin: {active, remainingSeconds}` is the live join window and is [below](#the-zigbee-join-window). `radio` is [further below](#radio-get-hub-and-put-settingsradio). `history: {bucketSeconds, retentionDays}` (300 and 7 today) is present only on a hub that records readings — its *absence* is how an older hub says it doesn't, see [below](#recorded-readings-get-devicesidhistory). `portraits: {model, maxPerDevice, budgetBytes}` is the same shape of answer for device portraits: present means this hub can draw them, and whether a *key* has been saved is a different question `GET /settings/ai` answers — see [below](#device-portraits). `matter: {bluetooth, bluetoothReason?, wifi, commissioning, settlingUntil?}` is present only while Matter is running and says what pairing this hub can actually do — and, in `settlingUntil`, whether it has finished finding the devices it already owns — see [below](#pairing-a-matter-accessory). `pairing: {signInCodes: true}` is presence-means-capability once more, and the one where reading it matters most: an app that does not find it **must not** ask for a sign-in code, because an older hub strips the unknown field and answers with an ordinary invite — see [below](#signing-in-again-post-invites-with-a-memberid). `wifiNetworks: {available, reason?}` is present on a hub that can be told about another Wi-Fi network before it is moved — `available: false` with `reason` `"no-networkmanager"` or `"not-installed"` when this machine cannot — see [below](#wi-fi-networks-settingswifi). `apiKeys: {grantable}` is present on a hub that takes [API keys](#api-keys), and lists the permissions a key may be given. `mqtt: {deviceAccounts: {available, reason?, max}}` is present on a hub that can give each device [its own broker account](#a-broker-account-for-each-device-mqttdevice-accounts) — `available: false` with `reason: "not-installed"` when this machine cannot — and an app that does not find `available: true` there hands a board the shared `gethome` account from `GET /settings/mqtt`, as before. `aiRuns: {before: true, maxLimit}` is present on a hub whose `GET /ai/runs` reads a page at a time (`before`, in the [route table](#rest-routes)) — an app that does not find it asks for one page and stops, because an older hub strips `before` and answers the newest page again. `roomPictures: {model, maxPerRoom, maxPhotos}` is present on a hub that [draws rooms](#room-pictures). `photos: {kinds: ["room","portrait","chat"], minFreeBytes, chatRetainDays}` is present on a hub that can [keep photos](#photos-the-hub-keeps) — an app that does not find it never sends `keepPhotos` and says what it always said: photos stay on the device that took them. `chat: {models: true, stop: true, retry: true, efforts: ["low","medium","high"], images: {maxCount, maxBytes, mediaTypes}}` is present on a hub whose chat routes take a message's own `model`, `effort` and photos — an app that does not find it must offer none of the three, because an older hub strips them and answers 201; see [below](#what-a-chat-message-can-carry-model-effort-attachments). `chat.stop` says a running round can be [stopped part-way](#stopping-a-round-post-chatidstop) — an older hub answers that route 404, so an app that does not find it offers no stop — and `chat.retry` the same for [asking a failed round again](#asking-a-failed-round-again-post-chatidretry). `automations: {status: true, devices: true, problems: true, origin: true}` is present on a hub that says [whether each rule is working](#whether-a-rule-is-working) and [which devices it uses](#the-devices-a-rule-uses) — both ride on every rule such a hub sends, so the block is for a home with no rule yet to look for them on — and, with `problems`, that [marks the steps of a run that were a problem](#what-a-run-says), and, with `origin`, that every rule says [who added it and how](#where-a-rule-came-from). `cameras: {kinds, maxStreams, maxStreamsPerKey}` and `panels: {perDevice, kinds: {web: {maxBytes, maxFiles}}}` are the same answer for [cameras](#cameras) and [panels](#panels): what this hub relays and how many at once (and how many of those one API key may open — newer than the rest of the block), and which kinds of panel it keeps — each with its own bounds — and how many a device holds. A hub without them has never heard of either, so an app offers neither; a client offers a kind of panel only where `panels.kinds` names it |
+| `GET /hub` | — | `{hubId, name, version, build?, apiVersion, claimed, zigbee: {enabled, connected}, radio: {budget, mode, matter, canRunBoth}}`. `name` is the home's name — see [below](#the-hubs-name-is-the-homes-name). `build` is CI's stamp (`<version>-<sha>-<branch>`) and names the release directory on the machine — `version` alone reads the same before and after an update, so it can't answer "did my update land?". Absent on a hub built from source. `zigbee.connected` is Zigbee2MQTT's bridge reporting itself online, not merely that the broker is up, so an app can say "plug a coordinator in" instead of showing an empty section; `zigbee.problem` is [below](#why-zigbee-is-down-zigbeeproblem); `zigbee.permitJoin: {active, remainingSeconds}` is the live join window and is [below](#the-zigbee-join-window). `radio` is [further below](#radio-get-hub-and-put-settingsradio). `history: {bucketSeconds, retentionDays}` (300 and 7 today) is present only on a hub that records readings — its *absence* is how an older hub says it doesn't, see [below](#recorded-readings-get-devicesidhistory). `portraits: {model, maxPerDevice, budgetBytes}` is the same shape of answer for device portraits: present means this hub can draw them, and whether a *key* has been saved is a different question `GET /settings/ai` answers — see [below](#device-portraits). `matter: {bluetooth, bluetoothReason?, wifi, commissioning, settlingUntil?}` is present only while Matter is running and says what pairing this hub can actually do — and, in `settlingUntil`, whether it has finished finding the devices it already owns — see [below](#pairing-a-matter-accessory). `pairing: {signInCodes: true}` is presence-means-capability once more, and the one where reading it matters most: an app that does not find it **must not** ask for a sign-in code, because an older hub strips the unknown field and answers with an ordinary invite — see [below](#signing-in-again-post-invites-with-a-memberid). `wifiNetworks: {available, reason?}` is present on a hub that can be told about another Wi-Fi network before it is moved — `available: false` with `reason` `"no-networkmanager"` or `"not-installed"` when this machine cannot — see [below](#wi-fi-networks-settingswifi). `apiKeys: {grantable}` is present on a hub that takes [API keys](#api-keys), and lists the permissions a key may be given. `mqtt: {deviceAccounts: {available, reason?, max}}` is present on a hub that can give each device [its own broker account](#a-broker-account-for-each-device-mqttdevice-accounts) — `available: false` with `reason: "not-installed"` when this machine cannot — and an app that does not find `available: true` there hands a board the shared `gethome` account from `GET /settings/mqtt`, as before. `aiRuns: {before: true, maxLimit}` is present on a hub whose `GET /ai/runs` reads a page at a time (`before`, in the [route table](#rest-routes)) — an app that does not find it asks for one page and stops, because an older hub strips `before` and answers the newest page again. `roomPictures: {model, maxPerRoom, maxPhotos}` is present on a hub that [draws rooms](#room-pictures). `photos: {kinds: ["room","portrait","chat"], minFreeBytes, chatRetainDays}` is present on a hub that can [keep photos](#photos-the-hub-keeps) — an app that does not find it never sends `keepPhotos` and says what it always said: photos stay on the device that took them. `chat: {models: true, stop: true, retry: true, efforts: ["low","medium","high"], draws: ["panel"], images: {maxCount, maxBytes, mediaTypes}}` is present on a hub whose chat routes take a message's own `model`, `effort` and photos — an app that does not find it must offer none of the three, because an older hub strips them and answers 201; see [below](#what-a-chat-message-can-carry-model-effort-attachments). `chat.stop` says a running round can be [stopped part-way](#stopping-a-round-post-chatidstop) — an older hub answers that route 404, so an app that does not find it offers no stop — and `chat.retry` the same for [asking a failed round again](#asking-a-failed-round-again-post-chatidretry). `automations: {status: true, devices: true, problems: true, origin: true}` is present on a hub that says [whether each rule is working](#whether-a-rule-is-working) and [which devices it uses](#the-devices-a-rule-uses) — both ride on every rule such a hub sends, so the block is for a home with no rule yet to look for them on — and, with `problems`, that [marks the steps of a run that were a problem](#what-a-run-says), and, with `origin`, that every rule says [who added it and how](#where-a-rule-came-from). `cameras: {kinds, maxStreams, maxStreamsPerKey}` and `panels: {perDevice, kinds: {web: {maxBytes, maxFiles}}, home, versions, dataBytes, kit: {version, sha256}, agent}` are the same answer for [cameras](#cameras) and [panels](#panels): what this hub relays and how many at once (and how many of those one API key may open — newer than the rest of the block); and which kinds of panel it keeps, each with its own bounds, how many in each place and how many versions of one, the design kit it serves, and that it makes them itself in conversation. A hub without them has never heard of either, so an app offers neither; a client offers a kind of panel only where `panels.kinds` names it, and each of the later fields is presence again |
 | `POST /pair` | — | claim / join, returns `{token, member}`; 401 on bad code, 429 after repeated failures; reuse `claimId` when retrying |
 | `POST /hub/proof` | — | `{nonce, address, tokenId}` → `{hubId, proof}`: this hub proving it is itself **at the address the app dialled**, to an app holding one of its tokens, without the token being sent. `403 proof_refused` for an address that is not this hub's or a token it does not hold — one answer for both. For an app following a saved hub to a new address — see [below](#following-a-hub-to-a-new-address-post-hubproof) |
 | `GET /home` · `PATCH /home` | floor · `home.rename` | `{id, name}`. `PATCH {name}` (trimmed, 1–80 chars) renames the hub *and* the home — they are one name, see [below](#the-hubs-name-is-the-homes-name) |
@@ -285,8 +285,16 @@ than no button.
 | `DELETE /photos/mine/chat` | floor, member only | delete your chat photos → `{deleted, clearedAt, …GET /photos}` |
 | `GET /photos/:id` · `DELETE /photos/:id` | member only | one kept photo's bytes (its own `content-type`, a strong `ETag`, `Cache-Control: private, immutable`), or delete it from everything it was kept for. A chat photo answers its sender alone — anybody else gets `404`; a room or portrait photo needs `hub.ai` (`403`) |
 | `GET /room-pictures/:id/photos` | `hub.ai`, member only | the kept photos one drawing was made from, oldest first: `{photos: [{id, kind, subjectId, at, bytes, mediaType, width?, height?, takenBy?}]}` |
-| `PUT /devices/:id/panels/:panelId` · `DELETE /devices/:id/panels/:panelId` | `device.edit` — the member's, never a key's | install, replace or remove a panel on a device's page, of any kind — see [below](#panels). `PUT {kind, title, height?, files: [{path, dataBase64}]}` → `{panel, changed}`, and `changed: false` is an upload identical to the stored one, which wrote and logged nothing. `400 unsupported_panel_kind` for a `kind` this hub doesn't keep, `400 invalid_panel` (with a `message` saying what), `409 too_many_panels`, `409 panels_full`, `507 storage_low`. `DELETE` answers `204`, or `404` for a panel that isn't there |
-| `GET /devices/:id/panels/:panelId/files/*` | floor — the member's, never a key's | one file of a panel, looked up in the manifest stored at install and never on disk; an empty path is a `web` panel's `index.html`. A strong `ETag` (`304` on a match), `no-cache`, `nosniff`, and a CSP that allows no network |
+| `PUT /devices/:id/panels/:panelId` · `PUT /panels/home/:panelId` | `device.edit` · never a key | make a [panel](#panels), or a new version of the one with that id. `{kind, title, files: [{path, dataBase64}], height?, note?, draft?, kit?, glance?, uses?, madeBy?, model?}` → `{panel, changed, version, problems}`. `changed: false` is an upload identical to what is there, which wrote and logged nothing; `problems` is what the hub found wrong with it, which never refuses it. `400 unsupported_panel_kind`, `400 invalid_panel` (with a `message`), `409 too_many_panels`, `409 panels_full`, `507 storage_low` |
+| `GET …/panels/:panelId` · `DELETE …/panels/:panelId` | floor · `device.edit` — never a key | on every place (`/devices/:id/panels`, `/panels/home`, `/panels/chat`): `{panel, versions, data}`, the versions newest first, each with its `state` (`live`, `draft`, `kept`), `note`, `at`, `by`, `madeBy` and `model`. `DELETE` answers `204`, or `404` |
+| `POST …/:panelId/publish` · `DELETE …/:panelId/draft` · `POST …/:panelId/restore` | `device.edit` · never a key | show the draft to everybody; let it go (`204`); go back to `{version}`, as a new version. `404 no_such_version` for one that isn't kept |
+| `PUT …/:panelId/data` | floor · never a key | `{data}` — a few kilobytes the panel remembers for everybody. The floor, because it is working a panel and not changing one |
+| `GET …/:panelId/files/*` · `GET …/:panelId/versions/:version/files/*` | floor · never a key | one file of what is shown, or of one version, looked up in the stored manifest and never on disk; an empty path is `index.html`. A strong `ETag` (`304` on a match), `no-cache`, `nosniff`, and a CSP that allows no network |
+| `GET /panels` · `GET /panels/glances` | floor · never a key | the home's own panels, `{panels}`; every panel's faces for a Home Screen, `{glances: [{place, id, title, version, sha256, uses?, glance}]}` |
+| `POST /panels/chat/:panelId/keep` | `device.edit` · never a key | keep what a conversation showed: `{place, id?, title?}` → as `PUT` |
+| `POST /panels/check` | floor · never a key | read a panel without keeping it: `{place, html, glance?}` → `{problems, uses, glance}` |
+| `GET /panels/kit/:version/:file` | floor · never a key | the design kit's `kit.js`, `kit.css`, `stage.html` or `catalog.json`, with a strong `ETag`. `404` for a version this hub doesn't have |
+| `POST /panels/agent/chat` | `device.edit` and `hub.ai` · never a key | start a conversation with the agent that makes panels: `{message, place?, panelId?, model?, effort?, attachments?}` → `201 {sessionId, messages}`. `place` and `panelId` are what it is about. Its other six routes — `/chat/:id/messages`, `/stop`, `/retry`, `GET /chats`, `GET` and `DELETE /chat/:id` — are the automations agent's over again, refusals included |
 | `GET /cameras/:deviceId/:endpointId/:streamId/snapshot` · `GET /cameras/:deviceId/:endpointId/:streamId/mjpeg` | `camera.view` | a still (`image/jpeg`) or the live picture (`multipart/x-mixed-replace`) of a stream the device announced, fetched by the hub — see [below](#cameras). `404 camera_not_found` for a stream that isn't announced or is the other kind, `409 camera_busy` (for an API key, also when it already has a stream open or only the last one is free), and `502` with the reason: `camera_unreachable`, `camera_unverified`, `camera_address_refused`, `camera_bad_response` |
 | `POST /devices/:id/remap` | `hub.ai` | force-regenerate the AI mapping (Zigbee devices) → `{requested}`. **It answers as soon as the run is under way, never when it ends**: a run is minutes and this is an HTTP request, so what the agent then did arrives on the `ai` stream and in `GET /ai/runs`. `requested: false` means the radio has no published schema for that device right now — a device row can outlive its `bridge/devices` entry — which is a different answer from a run that failed. Being explicit, it also drops a `rejected` mapping and **ignores the backoff gate**, because it is how somebody retries after fixing a key or changing the model. The hub also remaps automatically when a device publishes unknown parameters — see [ai-adaptation.md](ai-adaptation.md). `409 ai_not_configured` with no credential, `409 ai_disabled` when the owner has switched device recognition off |
 | `POST /matter/commission` | `device.add` | `{pairingCode, wifi?: {ssid, passphrase}}` → `202 {jobId, deadline}` (async). `wifi` is only for a hub that cannot read its own — see [below](#pairing-a-matter-accessory). `409 already_commissioning` when one is already running, `409 matter_disabled` when this hub has no Matter |
@@ -301,7 +309,7 @@ than no button.
 | `POST /api-keys` | `hub.apikeys` | `{name, control?, permissions?, expiresInDays?}` → `201 {key, secret}`. The **only** time the secret exists anywhere but in the caller's hands. `expiresInDays` is 1–3650, or `null`/absent for never. **Strict body** — an unknown field is `400 invalid_body`. `400 {error:"not_grantable", permission}` for one no key may hold, `400 {error:"needs_control", permission:"automation.manage"}`, `403 {error:"forbidden", permission}` for one the caller does not hold, `409 {error:"too_many_keys", limit:25}` |
 | `PATCH /api-keys/:id` | `hub.apikeys`, **your own key** | the same fields, every one optional → the key. `null` expiry is never, a number restarts the count from now. `403 not_your_key` for anybody else's, an owner's edit included; only what is being *added* is checked against the caller's role, so renaming a key whose grant has since gone inert is not refused for it |
 | `DELETE /api-keys/:id` | floor (your own) · `member.remove` (anybody's) | revoke → `204`, and its event streams are closed with `4001`. An owner's key needs an owner (`403 not_owner`). None of the four `/api-keys` routes is ever an API key's |
-| `GET /settings/ai` · `PUT /settings/ai` · `PATCH /settings/ai` · `DELETE /settings/ai` | `hub.ai` | The home's AI: two credentials, a model per job (recognition, the assistant, the automations agent), which provider recognises devices, and the switch. **PATCH is the write** — every field optional, absence means "leave this alone": `{enabled?, recordExchanges?, anthropicApiKey?, openaiApiKey?, anthropicModel?, openaiModel?, model?, mappingProvider?, assistantModel?, automationsModel?, assistantEffort?, automationsEffort?, clear?}`. `model` is `anthropicModel` under the name this route has always used; a model id this hub has **retired** is still taken, and resolved to its successor when it is read — see [below](#the-ai-settings-answer); `assistantModel` / `automationsModel` name the vendor as well as the model, and `null` puts either back on the default; `assistantEffort` / `automationsEffort` (`low`/`medium`/`high`, `null` for the default) are how hard that agent works on a typed round nobody chose an effort for, and any other word is a 400; `clear: "anthropic"\|"openai"` forgets one credential and leaves the other; `recordExchanges` starts or stops keeping what each round said, and is off unless asked; `mappingProvider` naming a provider with no key is `400 provider_not_configured`. Keys are told apart by prefix, so one pasted in the other's field is a 400 rather than a 401 an hour later, and a `sk-ant-oat…` subscription token is still refused. **PUT is unchanged** (`{apiKey, model?}`, an Anthropic key, required) for apps that have not moved. See [the answer's shape](#the-ai-settings-answer) |
+| `GET /settings/ai` · `PUT /settings/ai` · `PATCH /settings/ai` · `DELETE /settings/ai` | `hub.ai` | The home's AI: two credentials, a model per job (recognition, the assistant, the automations agent, the panels agent), which provider recognises devices, and the switch. **PATCH is the write** — every field optional, absence means "leave this alone": `{enabled?, recordExchanges?, anthropicApiKey?, openaiApiKey?, anthropicModel?, openaiModel?, model?, mappingProvider?, assistantModel?, automationsModel?, panelsModel?, assistantEffort?, automationsEffort?, panelsEffort?, clear?}`. `model` is `anthropicModel` under the name this route has always used; a model id this hub has **retired** is still taken, and resolved to its successor when it is read — see [below](#the-ai-settings-answer); `assistantModel` / `automationsModel` / `panelsModel` name the vendor as well as the model, and `null` puts one back on the default; `assistantEffort` / `automationsEffort` / `panelsEffort` (`low`/`medium`/`high`, `null` for the default) are how hard that agent works on a typed round nobody chose an effort for, and any other word is a 400; `clear: "anthropic"\|"openai"` forgets one credential and leaves the other; `recordExchanges` starts or stops keeping what each round said, and is off unless asked; `mappingProvider` naming a provider with no key is `400 provider_not_configured`. Keys are told apart by prefix, so one pasted in the other's field is a 400 rather than a 401 an hour later, and a `sk-ant-oat…` subscription token is still refused. **PUT is unchanged** (`{apiKey, model?}`, an Anthropic key, required) for apps that have not moved. See [the answer's shape](#the-ai-settings-answer) |
 | `GET /ai/runs?limit=&before=` | `hub.ai` | what the mapping agent did, newest first: `{id, at, kind, vendor, model, exposesHash, provider, modelId, effort, via, ok, costUsd, turns, durationMs, errorKind, errorMessage, steps, exchanges}`. A page is at most `aiRuns.maxLimit` (100) runs and the hub keeps more than that, so the log is read **a page at a time**: `before` is the id of the oldest run the caller holds and the page is the runs older than it, by time and then by id, so two runs written in the same millisecond are neither skipped nor repeated; a page shorter than `limit` is the end, and a `before` that names no run answers `[]`. **Ask `GET /hub` for `aiRuns.before` first** — an older hub strips the field and answers the newest page again. A summary, never a transcript — see [ai-adaptation.md](ai-adaptation.md). `exchanges` is how many **rounds** this run kept, `0` unless recording was on when it ran. `effort` (`low`/`medium`/`high`) and `via` (`voice`/`typed`) say what that turn ran at and how it was asked — both **null** on a row written before them and on a run the idea does not apply to: a portrait has no effort, a device recognition nobody asked for has no `via`, and the `voice` meter is a line rather than a generation, so it carries `via` and no effort |
 | `GET /ai/runs/:id/exchanges` | `hub.ai` | what that run actually said, round by round, oldest first: `[{seq, at, durationMs, provider, modelId, status, ok, inputTokens, outputTokens, sent, received}]`. `sent`/`received` are `[{kind, label, text?, bytes?}]` — the round's **main data**, not its bodies; `bytes` is present only on a part that was cut, and is what it weighed whole. A run is a *loop*, so one recognition is several rounds and a failed one is followed by the next in the same list. Empty is the ordinary answer — recording is off unless the owner asked, and rounds age out after a week. See [ai-adaptation.md](ai-adaptation.md) |
 | `GET /automations` | floor | every rule in the home, plus `unreadable` — rules a **newer** build wrote that this one cannot parse. They are kept and not run; listing them is what stops a rule silently vanishing after `install.sh` rolls a build back. Each carries `summary` (a whole sentence — the contract) beside `document` (the structure — the convenience), the `activity.message` rule applied to rules, [`outline`](automations.md#a-rule-as-a-storyboard) — the same rule as a **storyboard** so an app can *draw* it rather than print it — `icon` — the mark somebody chose, or `null` for the one the app derives — `roomId`, [the one room the rule is about](#which-room-a-rule-is-in) or `null` for a rule about the whole house, [`devices`](#the-devices-a-rule-uses) — the ids of the devices it reads and the devices it works — [`status`](#whether-a-rule-is-working), whether it is working, and [`origin`](#where-a-rule-came-from) — who added it and how it reached the hub, or `null` |
@@ -2117,15 +2125,24 @@ is what `needsReview` is about: properties with no representation at all.
 library. Absent on a device adopted before the hub recorded it, which an app
 must read as "not known" rather than "recognised by nothing".
 
-`panels` is present only on a device that has [panels](#panels) —
-`[{id, kind, title, height, sha256, updatedAt}]`, with `updatedAt` in epoch ms
-like `offlineExpected.at` — so every other device's wire is byte-for-byte what
-it was, and an app from before panels never meets the key. `kind` is how the
-apps draw it (`web` today) and **an app reads it as an open word**, leaving a
-panel of a kind it doesn't draw off the page — never failing the device, or the
-list, over it. `sha256` covers everything the panel is made of and changes when
-any of it does, which makes it the key an app caches a panel under. `id` is
-unique among the device's panels of every kind.
+`recognition.panel`, `{title, why, brief}`, is there when the agent that worked
+the device out thinks a [panel](#panels) would do more for it than the page an
+app draws by itself. It is a suggestion: `why` is a sentence for whoever lives
+there, and `brief` the first message to `POST /panels/agent/chat` when somebody
+takes it up. An app offers it on a device that has no panel yet.
+
+`panels` is present only on a device that has [panels](#panels) — each
+`{id, kind, title, height, sha256, updatedAt, version, versions, kit?, draft?, glance?}`,
+with `updatedAt` in epoch ms like `offlineExpected.at` — so every other device's
+wire is byte-for-byte what it was, and an app from before panels never meets the
+key. `kind` is how the apps draw it (`web` today) and **an app reads it as an
+open word**, leaving a panel of a kind it doesn't draw off the page — never
+failing the device, or the list, over it. `sha256` covers everything the panel is
+made of and changes when any of it does, which makes it the key an app caches a
+panel under. `id` is unique among the device's panels of every kind. `version`
+is which one is shown and `versions` how many are kept; `draft` is one waiting
+for a yes; `kit` the design kit it was written for, absent for a page that uses
+none; `glance: true` that it has a face for a Home Screen.
 
 `program` is present only on a device that said it is a **program** — a
 script, a bridge or a service running on a computer, rather than a board — on
@@ -2649,6 +2666,47 @@ attachment carries `kept`, and otherwise draw a placeholder when the app has no
 copy of its own under that `ref`. Keeping changes none of this: the model is
 sent the photo with its own round and never again.
 
+### Cards in a conversation (`draws`)
+
+An app that draws [panels](#panels) in a conversation says so on every message:
+`"draws": ["panel"]`, on the routes above, on the panels agent's, and on
+`POST /assistant/voice/session`. `GET /hub`'s `chat.draws` lists what this hub has
+for such an app; one without it strips the field.
+
+**The app says what it can draw, and the hub never guesses.** With it, the
+assistant can show a small live card (a row of `role: "panel"`) and hand a job to
+the panels agent. Without it there is neither, and the model is told exactly what
+it was before there were any — so an app from before cards never meets a row it
+has no face for, or a question from an agent it has no page for. A word this hub
+has never met is let through and does nothing.
+
+**A `panel` row** is a card: `data: {place, panelId, version, title, height,
+problems, deviceName?, note?}`, to be loaded from `GET …/versions/:version/files/`
+— an answer pinned to the version it was given with, however the panel changes
+afterwards. `text` is the same panel said in words, for whatever draws none. It is
+written **before** the words of its round, the order it happened in, and whatever
+ended the round: a question, a stop, a vendor that failed. What the panels agent
+makes is a draft, and the row does not say whether anybody has taken it up since:
+ask `GET …/:panelId`. A card in the assistant's chat has `place: "chat"`, and
+`POST /panels/chat/:panelId/keep` is how somebody keeps it.
+
+#### A panel being drawn: the `panelDraft` frame
+
+What makes a panel is the longest part of the round that makes it, so the markup is
+sent as it is written, on the conversations' [opt-in stream](#opt-in-streams), to
+the member whose conversation it is and nobody else:
+
+```
+{"type":"panelDraft","panelDraft":{surface,sessionId,callId,at,place?,panelId?,title?,html}}         being written
+{"type":"panelDraft","panelDraft":{surface,sessionId,callId,at,place,panelId,version,title,height,problems}}   kept: load it
+{"type":"panelDraft","panelDraft":{surface,sessionId,callId,at,dropped:true}}                        nothing was kept
+```
+
+`html` is **the whole of it so far, every time**, a few times a second at most and
+less often the longer it is, so a missed frame leaves no hole. `callId` tells one
+panel of a round from the next. The [`chatRound`](#what-it-missed-of-a-round-still-running-the-chatround-frame)
+frame carries the newest of them as `drawing`.
+
 ### Stopping a round (`POST …/chat/:id/stop`)
 
 `POST /assistant/chat/:id/stop` and `POST /automations/chat/:id/stop` stop the
@@ -3153,87 +3211,95 @@ been removed, and the row read next week is all that is left of them.
 
 ### Panels
 
-A panel is a card made for a device — a gauge, a chart, a few buttons — shown
-on that device's page in the gethome apps. Like a portrait it is the
-**house's**: everybody sees the same panel, so it is stored on the hub and
-installed once, rather than carried by whichever machine happened to make it.
+A panel is a card made for one home: on a device's page, on the home's own, or
+in a conversation. [panels.md](panels.md) is what one is, what it is made of and
+how one gets made; this is the wire. It is the **house's**: everybody sees the
+same one.
 
-**One collection for every kind.** A panel's `kind` says how the apps draw it.
-`web` — a few files of HTML, CSS and script, run in a sandbox — is the only
-kind today, and a later kind (a card the apps draw natively, say) joins the
-same collection: the same routes, the same `panels` list on the device, and
-**one id space per device**, so a device never has two panels with one id,
-whatever kind each is, and an app can key anything it remembers about a panel
-on that id alone. A hub says which kinds
-it keeps in `GET /hub`'s `panels.kinds`, each with its own bounds, and a client
-offers a kind only where that names it; an app that meets a kind it doesn't
-draw leaves that panel off the page.
+**One collection for every kind and every place.** A panel stands in a *place* —
+a device's id, `home`, or `chat` — and its id is unique there, whatever `kind` it
+is, so an app can key anything it remembers about a panel on the two together.
+`kind` says how the apps draw it: `web`, a few files run in a sandbox, is the
+only one today. `GET /hub` answers `panels: {perDevice, home, versions,
+dataBytes, kinds, kit: {version, sha256}, agent}`: how many of each it keeps, the
+kinds with their own bounds, the design kit it serves, and that it makes panels
+itself in conversation. **Presence is the capability**, field by field: a hub from
+before versions has only `perDevice` and `kinds`, and answers `404` to the rest.
 
-`PUT /devices/:id/panels/:panelId` installs one, or replaces the one with that
-id — whatever kind either is:
+`PUT /devices/:id/panels/:panelId` makes one, or a new version of the one there:
 
 ```json
 {
   "kind": "web",
-  "title": "Weather",
-  "height": 240,
-  "files": [
-    { "path": "index.html", "dataBase64": "PCFkb2N0eXBlIGh0bWw+…" },
-    { "path": "app.js",     "dataBase64": "Y29uc3Qgc3RhdGUg…" }
-  ]
+  "title": "Climate",
+  "note": "Bigger numbers",
+  "files": [{ "path": "index.html", "dataBase64": "PGdoLXN0YXQgc2lnbmFsPSJ0ZW1wZXJhdHVyZSI+…" }],
+  "draft": true
 }
 ```
 
-`kind` is required, and one this hub doesn't keep is
-`400 unsupported_panel_kind` — its own answer rather than a malformed request,
-so a client that skipped `panels.kinds` learns the hub is older than the panel.
-JSON with base64 files rather than an archive, as a portrait takes its photo: no
-archive library on a 512 MB board, and every byte is checked as it is decoded.
-**A panel is code that runs on every phone in the house**, so the hub bounds a
-`web` one before it stores anything:
+`index.html` may be a whole page, which is served exactly as it was written, or
+only what goes in one — the design kit's elements, with styles and scripts of its
+own if it has any — which the hub gives its page. JSON with base64 files rather
+than an archive, as a portrait takes its photo: no archive library on a 512 MB
+board, and every byte is checked as it is decoded. **A panel is code that runs on
+every phone in the house**, so the hub bounds a `web` one before it stores
+anything:
 
 - an id of lowercase letters, digits and dashes, up to 40;
-- a title of 1–60 characters and a height of 60–800 points — what the page
-  reserves for it, 240 when absent;
+- a title of 1–60 characters and a height of 60–1200 points — a guess at how
+  tall it is, for the moment before it says; 240 when absent;
 - at most 64 files and 512 KB decoded, `index.html` among them;
 - every path at most three folders deep, each part letters, digits, `.`, `_`
   and `-` with nothing hidden and no `..`, and of a type the hub serves —
   html, css, js, json, txt, svg, png, jpeg, gif, webp, woff2 — and none under
-  `_app/`, which is where the apps serve their own theme and fonts inside a
-  panel;
+  `_app/` or `_kit/`, which are the app's and the kit's inside a panel;
 - strict base64, no path twice, and no name that is both a file and a folder
   (`a.js` beside `a.js/b.js`).
 
-Any of those is `400 invalid_panel` with a `message` saying which. Past them, a
-device holds four panels of every kind together (`409 too_many_panels` —
-replacing one is not a fifth), the hub holds 20 MB of them together
-(`409 panels_full`), and nothing is written with less than 64 MB of disk free
-(`507 storage_low`): a full card stops the home, and a missing panel does not.
+Any of those is `400 invalid_panel` with a `message` saying which; a `kind` this
+hub doesn't keep is `400 unsupported_panel_kind`, its own answer, so a client that
+skipped `panels.kinds` learns the hub is older than the panel. Past them a device
+holds six panels and the home sixteen (`409 too_many_panels` — a new version is
+not another), the hub 24 MB of them together (`409 panels_full`), and nothing is
+written with less than 64 MB of disk free (`507 storage_low`): a full card stops
+the home, and a missing panel does not.
 
-**An identical upload writes nothing.** The answer is `{panel, changed}`, and
-`changed: false` means the kind, files, title and height were already what the
-hub held — no write to the card, no activity row, no frame — which is what lets
-a tool install on every run and cost nothing. A real change is written beside
-the old one and swapped in by rename, so a phone never loads half of each. It
-writes one `device.panel` activity row (`data`: `memberName`, `deviceName`,
-`panelId`, and `title` — or `removed: true` from `DELETE`) and sends every
-socket that device's `deviceUpserted` frame, whose `panels` is the new list.
+**`problems` says what is wrong with it, and never refuses it**:
+`[{level, where, message}]`, `error` for what will not work here — a signal this
+device hasn't got, a script that doesn't parse, a request to a network that isn't
+there — and `warning` for what will not look right. They are for whoever wrote it.
 
-**A panel is served from its manifest.**
-`GET /devices/:id/panels/:panelId/files/<path>` looks the path up in what was
-stored at install — never on the filesystem — so nothing but the panel's own
-files can come out of it, whatever else is on the disk. Every answer carries its
-type with `X-Content-Type-Options: nosniff`, `Cache-Control: no-cache` with a
-strong `ETag` (`304` on `If-None-Match`), and a `Content-Security-Policy` that
-allows no network at all. The files sit under `files/` so the panel's own path
-is left for whatever a later kind needs beside them. Reading is the floor: a
-panel is part of the device's page, and a guest whose page could not draw it
-would be looking at a different home. What a panel may *do* once it is on a
-phone — reach no network, command only its own device — is the apps' to
-enforce, in their panel host.
+**Versions.** Every write is one, and the last ten are kept. `draft: true` keeps
+it on nobody's page: `GET …/versions/:version/files/` is how it is looked at,
+`publish` shows it, `DELETE …/draft` lets it go, and a second draft takes the
+first one's place. `restore {version}` goes back, as a new version. A panel that
+is only a draft is in no list, and answers `GET …/:panelId` with `draft` equal to
+its `version`.
 
-A device's panels go with it: deleting the device deletes its rows and its
-folder.
+**An identical upload writes nothing**: `changed: false`, no write to the card, no
+activity row, no frame, which is what lets a tool install on every run and cost
+nothing. A real change writes one `device.panel` or `home.panel` activity row and
+sends every socket that device's `deviceUpserted` frame, or, for the home's own,
+`{"type":"homePanels","panels":[…]}`. A draft writes no row and tells nobody.
+
+**A panel is served from its manifest.** `…/files/<path>` looks the path up in
+what was stored — never on the filesystem — so nothing but the panel's own files
+can come out of it, whatever else is on the disk. Every answer carries its type
+with `X-Content-Type-Options: nosniff`, `Cache-Control: no-cache` with a strong
+`ETag` (`304` on `If-None-Match`), and a `Content-Security-Policy` that allows no
+network at all. Reading is the floor: a panel is part of the page, and a guest
+whose page could not draw it would be looking at a different home. What it may
+*do* once it is on a phone — reach no network, command only the devices it is
+for (`uses`, on the home's and a chat's) — is the apps' to enforce, in their
+panel host.
+
+**What a panel remembers** — a target, a list of chores — is `data` on it, four
+kilobytes of JSON for everybody in the home. `PUT …/data` writes it and
+`{"type":"panelData","place","panelId","data"}` tells the other phones.
+
+A device's panels go with it. What a chat showed goes after the fortnight its
+conversation is kept for, unless somebody kept it.
 
 ### Cameras
 
@@ -3815,6 +3881,8 @@ authorized socket:
 {"type":"portraits","deviceId"}                         a device's portraits changed — go and re-read the list
 {"type":"roomPictures","roomId"}                        a room's pictures changed — re-read GET /room-pictures
 {"type":"photos"}                                       what the hub keeps changed — re-read GET /photos (member sockets only)
+{"type":"homePanels","panels":[…]}                      the home's own panels, whole (member sockets only)
+{"type":"panelData","place","panelId","data"}           what a panel remembers changed (member sockets only)
 
 {"type":"activity","entry":{id,at,kind,message,deviceId?,memberId?,data?}}
 {"type":"permitJoin","active":true,"remainingSeconds":60}
@@ -3995,6 +4063,8 @@ and then:
 {"type":"automationStatus","automationStatus":{automationId,status}}  a rule's status moved; at most one per rule every ten seconds
 {"type":"automationChat","chat":{sessionId,phase,at,text,kind?,detail?,workedMs?}}  phase: thinking | delta | step | turn | amend
 {"type":"assistantChat","chat":{…the same shape…}}      the assistant, on the same stream
+{"type":"panelChat","chat":{…the same shape…}}          the panels agent, the same
+{"type":"panelDraft","panelDraft":{…}}                  a panel being written — to its own person only, see above
 {"type":"chatTitle","chatTitle":{surface,sessionId,title,at}}  a conversation was named; surface: assistant | automations
 {"type":"chatRound","chatRound":{surface,sessionId,at,elapsedMs,since?,answering?,steps,thinking?,reply?,held?,workedMs?}}
                                                         once, on subscribing to "automations": each round already running in your own conversations
@@ -4036,6 +4106,7 @@ these permissions of a key only.
 
 **A conversation's frames are narrowed per socket, the way the routes are.**
 `assistantChat` reaches a member whose role holds `hub.ai`, and
+`panelChat` one holding `hub.ai` and `device.edit`, and
 `automationChat` one holding `hub.ai` and `automation.manage` — what reading
 each transcript takes. A `chatTitle` is narrowed by its `surface` the same way,
 since a name is made of what somebody said. Asked when each frame goes out, so
@@ -4160,7 +4231,7 @@ language the person wrote in.
 
 Once the name is kept — on the person's row, as `data.chatTitle` — it goes out
 as `{"type":"chatTitle","chatTitle":{surface,sessionId,title,at}}`, and the
-lists (`GET /assistant/chats`, `GET /automations/chats`) answer it as the
+lists (`GET /assistant/chats`, `GET /automations/chats`, `GET /panels/agent/chats`) answer it as the
 conversation's `title` from then on. Until then, and for good where none could
 be had, `title` is the first thing said. A greeting names nothing, so the next
 message is asked about too — up to three, after which the conversation keeps
@@ -4210,5 +4281,5 @@ Cameras and panels name their own refusals: `404 camera_not_found`,
 `409 camera_busy`, and `502` for a camera the hub could not or would not relay
 (`camera_unreachable`, `camera_unverified`, `camera_address_refused`,
 `camera_bad_response`); `400 unsupported_panel_kind`, `400 invalid_panel`,
-`409 too_many_panels`, `409 panels_full` and `507 storage_low`. Read the code as an open string —
+`404 no_such_version`, `409 too_many_panels`, `409 panels_full` and `507 storage_low`. Read the code as an open string —
 the status alone already says which kind of answer it is.

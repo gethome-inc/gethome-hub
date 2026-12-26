@@ -682,7 +682,7 @@ domains — update them in the same change.
   them it was a bypass, letting the suite reach a conversation the real hub
   would have refused — the "a mock laxer than the thing it stands in for tests
   the mock" trap, and exactly why the refusal shipped untested.
-- **There are two conversational agents now, and one runtime under both.**
+- **There are three conversational agents now, and one runtime under them.**
   `docs/assistant.md` is canonical. The assistant (`src/ai/assistant-*.ts`) is
   the one behind the app's assistant button: it answers about the home and the
   app, works devices, presses scenes — and **hands automation work to the
@@ -1390,3 +1390,31 @@ domains — update them in the same change.
   is counted twice. A runtime whose conversations are stand-ins names nothing
   unless a suite hands it `askTitle` (`standsIn`): left to the default, every
   suite that opens a conversation would reach a vendor through the name.
+- **The panels agent is the third on the shared runtime, and what it makes is the
+  runtime's to write down** (`panel-chat.ts`, `panel-agent.ts`, `panel-tools.ts`,
+  `panel-prompts.ts`; `docs/panels.md` is canonical). Seven rules. **Everything it
+  writes is a draft**, which is why it may write without asking, and only
+  `publish_panel`, on somebody's word, puts one on a page — through
+  `panels/activity.ts`, the sentences the routes use. **A write is a call like any
+  other**: the checker's answer is its result, the turn goes on, and it ends when
+  the model has something to say. So **a card is no arm of the turn**: a loop
+  reports what it kept (`ChatTurnContext.onPanel`) and `recordPanels` writes a
+  `panel` row for each, newest version once, *before* whatever ended the round —
+  words, a question, a stop, a vendor gone. An arm of its own would have lost the
+  card in every ending but one, which is how the automations agent's held rules
+  were once lost. **It is watched being written**: a tool that says `streams` has
+  its arguments reported as they arrive (`onWriting`), and `chat/panel-draft.ts`
+  turns that into `panelDraft` frames — the whole markup each time, throttled by
+  its length, to the member whose conversation it is. On Anthropic that takes
+  `eager_input_streaming`, or an argument arrives in one piece at the end.
+  **Nothing of it reaches an app that did not ask** (`CHAT_DRAWS`): `draws` on a
+  message is what gives the assistant its card tools and this agent as somebody
+  to hand work to; the test holds the prompt without it to the one there was.
+  **The kit in a prompt is generated from the catalogue** (`panels/words.ts`), in
+  full for this agent and in brief for the assistant — never write an element's
+  name into a prompt by hand. And **the row says a version, not a state**: whether
+  a draft has been taken up since is the panel's own to answer.
+- **Who answers a conversation is asked in one place** (`ChatRuntime.whoAnswers`):
+  the agent's own setting or the conversation's own choice, the vendor off the
+  model, the key, and the two refusals. It was written out twice and one of the
+  copies kept a refusal the other had lost for a week.

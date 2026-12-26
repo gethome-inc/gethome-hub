@@ -17,7 +17,8 @@ touching that code: `architecture.md` (module boundaries, data flow),
 `zigbee.md`, `matter.md`, `mqtt-integrations.md` (public integrator
 convention), `integrations.md` (building on a hub: API keys and the agent
 skills), `ai-adaptation.md`, `automations.md`, `assistant.md`,
-`portraits.md`, `ecosystem.md` — and the three a person reads before they have a
+`portraits.md`, `panels.md` (what a panel is, the design kit, and what an app has
+to give one), `ecosystem.md` — and the three a person reads before they have a
 hub: `hardware.md` (what is tested and recommended, in a buyer's terms),
 `installation.md` (install, claim, update, roll back) and `security.md` (what
 stays home, what leaves, what guards the door).
@@ -503,8 +504,11 @@ ignored files without a word, a hub's `data/` included.
   the thing an assertion is about, never for a count something else can reach.
 - **Cameras' conventions live in `src/cameras/CLAUDE.md`** — the address
   policy, attestation, one upstream per stream — and **panels' in
-  `src/panels/CLAUDE.md`** — one collection for every kind, the bounds,
-  serving from the manifest, the write that writes nothing. One rule binds the schema, the AI descriptor and
+  `src/panels/CLAUDE.md`** — one collection for every kind and place, versions
+  and drafts, the bounds, serving from the manifest, and **the design kit under
+  `src/panels/kit/`, which is a contract**: an element never loses an attribute
+  or changes what it means within a version, because every panel in every home
+  is written in it. One rule binds the schema, the AI descriptor and
   the automation DSL, so it stays here: **`camera` is a capability the hub
   derives and no document may declare.** Discovery, mappings and rules
   validate against `DECLARABLE_CAPABILITY_KINDS`, which stops one short of
@@ -1167,6 +1171,8 @@ a unit, the MQTT convention, the device schema or what an API key may do → the
 agent skills under `skills/` as well (see the bullet on them above); AI
 trigger/DSL → `docs/ai-adaptation.md`; the assistant, the chat runtime or the
 delegate registry → `docs/assistant.md`; portraits → `docs/portraits.md`;
+panels, their kit or the agent that makes them → `docs/panels.md` (and the kit's
+own `catalog.json` and `guide.md`, which are what every agent is told);
 module boundaries → this file and the subsystem file for the directory you
 changed (`src/ai/CLAUDE.md`, `src/automations/CLAUDE.md`, `src/core/CLAUDE.md`,
 `src/adapters/zigbee/CLAUDE.md`, `src/adapters/matter/CLAUDE.md`,

@@ -192,13 +192,16 @@ serving it, not a security boundary.
   interpreted by the hub and can never run arbitrary code, and a handful of
   guards hold whatever the document says — [`automations.md`](automations.md).
 - **A panel is code that runs on every phone in the house** — a card on a
-  device's page, of a kind the hub names (`web`, a few files of HTML, is the
-  only one), installed by somebody with `device.edit`. The hub refuses a kind
-  it doesn't keep and bounds what it keeps (a few hundred kilobytes of plain
-  files of known types, every path checked, served only from the stored list
-  of files with a content-security policy that allows no network), and the
-  apps run it with no network of their own and nothing but its own device's
-  controls — [`api.md`](api.md#panels).
+  device's page or the home's, usually written by a model, put there by somebody
+  with `device.edit`. Three things keep that small. The hub bounds what it keeps
+  (a few hundred kilobytes of plain files of known types, every path checked,
+  served only from the stored list of files with a content-security policy that
+  allows no network), reads a script to see that it parses and never runs one.
+  The apps run it with no network of their own and nothing to reach but the
+  devices it is for: its own on a device's page, the ones it names on the home's.
+  And what an agent makes is a draft until somebody has seen it and said yes.
+  What a device reports is a stranger's text to a panel, so the kit writes it as
+  text and never as markup — [`panels.md`](panels.md).
 
 ## What the installer verifies
 
