@@ -184,6 +184,11 @@ author named. See [security.md](security.md).
 A panel sizes itself: it is as wide as it is given, from half a phone to a desktop
 window, and says how tall it came out. **The app enforces all of it.** The bridge
 is where a command to another device is refused, not the panel's good manners.
+Two refusals an author meets first, because every app should have them: **nothing
+is worked, saved or opened by a panel nobody has touched** since it loaded, so a
+script that sends a command as it starts sends nothing; and **no scene that can
+unlock a door is pressed from a panel**, for the reason no command here is a
+lock's — what a button is called is no promise of what it does.
 
 ## On a small board
 

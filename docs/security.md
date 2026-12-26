@@ -39,7 +39,10 @@ The only connections the hub itself ever makes outward are:
   only for the AI feature you use. What each feature sends, and to whom, is in
   the [privacy policy](https://gethome.me/privacy#ai); the engineering side is
   in [`ai-adaptation.md`](ai-adaptation.md), [`assistant.md`](assistant.md) and
-  [`portraits.md`](portraits.md). Photos of a room somebody has drawn go to
+  [`portraits.md`](portraits.md). An agent asked for a chart or a
+  [panel](panels.md) is sent the readings it looks up to make one — a device's
+  recorded temperature or power over up to a week — and only for the devices it
+  asks about. Photos of a room somebody has drawn go to
   OpenAI and are kept on the hub only where the home switched that on; the
   picture is, and is shown to OpenAI to read its devices off — to Anthropic only when OpenAI cannot read it and the home holds
   an Anthropic key ([`api.md`](api.md#room-pictures)). A photo

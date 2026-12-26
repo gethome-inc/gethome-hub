@@ -275,6 +275,11 @@ describe.skipIf(!handle)('panels', () => {
     const lamp = '11111111-1111-4111-8111-111111111111';
     const { panel: made } = await store.put(HOME_PLACE, 'evening', page(`<gh-device device="${lamp}"></gh-device><gh-button scene="Good night"></gh-button>`), null);
     expect(made.uses).toEqual({ devices: [lamp], scenes: ['Good night'] });
+    // A draft may name more than the one on the page, and says so itself.
+    await store.put(HOME_PLACE, 'evening', page(`<gh-device device="${lamp}"></gh-device>`, { draft: true }), null);
+    const detail = store.detail(HOME_PLACE, 'evening')!;
+    expect(detail.panel.uses?.scenes).toEqual(['Good night']);
+    expect(detail.versions.map((version) => [version.state, version.uses?.scenes])).toEqual([['draft', []], ['live', ['Good night']]]);
     // A device's own panel reaches its own device, so it declares nothing.
     const own = await store.put(deviceId, 'p', page('<gh-stat signal="power"></gh-stat>'), null);
     expect(own.panel).not.toHaveProperty('uses');

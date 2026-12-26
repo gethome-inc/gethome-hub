@@ -96,6 +96,8 @@ export interface PanelVersionSummary {
   at: number;
   state: 'live' | 'draft' | 'kept';
   kit?: number;
+  /** What this version names, which a draft may have more of than the one on the page. */
+  uses?: PanelUses;
   note?: string;
   madeBy: string;
   model?: string;
@@ -401,6 +403,7 @@ export class PanelService {
         at: version.at,
         state: version.n === panel.live ? 'live' : version.n === panel.draft ? 'draft' : 'kept',
         ...(version.kit !== null ? { kit: version.kit } : {}),
+        ...(version.uses ? { uses: version.uses } : {}),
         ...(version.note !== null ? { note: version.note } : {}),
         madeBy: version.madeBy,
         ...(version.model !== null ? { model: version.model } : {}),

@@ -285,8 +285,8 @@ than no button.
 | `DELETE /photos/mine/chat` | floor, member only | delete your chat photos → `{deleted, clearedAt, …GET /photos}` |
 | `GET /photos/:id` · `DELETE /photos/:id` | member only | one kept photo's bytes (its own `content-type`, a strong `ETag`, `Cache-Control: private, immutable`), or delete it from everything it was kept for. A chat photo answers its sender alone — anybody else gets `404`; a room or portrait photo needs `hub.ai` (`403`) |
 | `GET /room-pictures/:id/photos` | `hub.ai`, member only | the kept photos one drawing was made from, oldest first: `{photos: [{id, kind, subjectId, at, bytes, mediaType, width?, height?, takenBy?}]}` |
-| `PUT /devices/:id/panels/:panelId` · `PUT /panels/home/:panelId` | `device.edit` · never a key | make a [panel](#panels), or a new version of the one with that id. `{kind, title, files: [{path, dataBase64}], height?, note?, draft?, kit?, glance?, uses?, madeBy?, model?}` → `{panel, changed, version, problems}`. `changed: false` is an upload identical to what is there, which wrote and logged nothing; `problems` is what the hub found wrong with it, which never refuses it. `400 unsupported_panel_kind`, `400 invalid_panel` (with a `message`), `409 too_many_panels`, `409 panels_full`, `507 storage_low` |
-| `GET …/panels/:panelId` · `DELETE …/panels/:panelId` | floor · `device.edit` — never a key | on every place (`/devices/:id/panels`, `/panels/home`, `/panels/chat`): `{panel, versions, data}`, the versions newest first, each with its `state` (`live`, `draft`, `kept`), `note`, `at`, `by`, `madeBy` and `model`. `DELETE` answers `204`, or `404` |
+| `PUT /devices/:id/panels/:panelId` · `PUT /panels/home/:panelId` | `device.edit` · never a key | make a [panel](#panels), or a new version of the one with that id. `{kind, title, files: [{path, dataBase64}], height?, note?, draft?, kit?, glance?, uses?, madeBy?, model?}` → `{panel, changed, version, problems}`. `changed: false` is an upload identical to what is there, which wrote and logged nothing; `problems` is what the hub found wrong with it, which never refuses it. `400 unsupported_panel_kind`, `400 invalid_panel` (with a sentence in `detail`, and in `message`), `409 too_many_panels`, `409 panels_full`, `507 storage_low` |
+| `GET …/panels/:panelId` · `DELETE …/panels/:panelId` | floor · `device.edit` — never a key | on every place (`/devices/:id/panels`, `/panels/home`, `/panels/chat`): `{panel, versions, data}`, the versions newest first, each with its `state` (`live`, `draft`, `kept`), `kit`, `uses`, `note`, `at`, `by`, `madeBy` and `model`. `DELETE` answers `204`, or `404` |
 | `POST …/:panelId/publish` · `DELETE …/:panelId/draft` · `POST …/:panelId/restore` | `device.edit` · never a key | show the draft to everybody; let it go (`204`); go back to `{version}`, as a new version. `404 no_such_version` for one that isn't kept |
 | `PUT …/:panelId/data` | floor · never a key | `{data}` — a few kilobytes the panel remembers for everybody. The floor, because it is working a panel and not changing one |
 | `GET …/:panelId/files/*` · `GET …/:panelId/versions/:version/files/*` | floor · never a key | one file of what is shown, or of one version, looked up in the stored manifest and never on disk; an empty path is `index.html`. A strong `ETag` (`304` on a match), `no-cache`, `nosniff`, and a CSP that allows no network |
@@ -2965,6 +2965,7 @@ the second provider reads exactly what it read before — plus a per-provider ha
                                              { "id": "gpt-6.1-terra", "label": "GPT-6.1 Terra", … },
                                              { "id": "gpt-6-luna", "label": "GPT-6 Luna", … } ] } },
   "automations": { "model": "gpt-6.2-sol", "provider": "openai", "choosable": true, "models": [ … ], "choices": { … } },
+  "panels":      { "model": "claude-opus-5-6", "provider": "anthropic", "choosable": true, "models": [ … ], "choices": { … } },
   "portraits": { "model": "gpt-image-2.6-flare", "maxPerDevice": 6, "budgetBytes": 314572800 }
 }
 ```
@@ -3258,7 +3259,7 @@ anything:
 - strict base64, no path twice, and no name that is both a file and a folder
   (`a.js` beside `a.js/b.js`).
 
-Any of those is `400 invalid_panel` with a `message` saying which; a `kind` this
+Any of those is `400 invalid_panel` with a sentence saying which, in `detail` and in `message`; a `kind` this
 hub doesn't keep is `400 unsupported_panel_kind`, its own answer, so a client that
 skipped `panels.kinds` learns the hub is older than the panel. Past them a device
 holds six panels and the home sixteen (`409 too_many_panels` — a new version is

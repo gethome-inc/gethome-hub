@@ -74,9 +74,14 @@ export function registerPanelRoutes(app: FastifyInstance, deps: PanelRouteDeps):
   const { panels, activity, actor, memberOnly, memberOnlyNeeds } = deps;
   const edits = memberOnlyNeeds('device.edit');
 
-  /** Answers a refusal as itself; anything else is the server's to say. */
+  /**
+   * Answers a refusal as itself; anything else is the server's to say. The
+   * sentence is under both names a client looks for one: `detail`, which every
+   * other refusal here uses and the apps show, and `message`, which the tools
+   * that install panels have read since there were any.
+   */
   const refuse = (error: unknown, reply: FastifyReply): FastifyReply => {
-    if (error instanceof PanelError) return reply.code(STATUS[error.code]).send({ error: error.code, message: error.message });
+    if (error instanceof PanelError) return reply.code(STATUS[error.code]).send({ error: error.code, message: error.message, detail: error.message });
     throw error;
   };
   const author = (request: FastifyRequest, extra: { madeBy?: string | undefined; model?: string | undefined } = {}): PanelAuthor => {
