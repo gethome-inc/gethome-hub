@@ -1,5 +1,6 @@
 import { StringDecoder } from 'node:string_decoder';
 import { z } from 'zod';
+import type { PanelAdvice } from '../adapters/adapter.js';
 import { mappingDescriptorSchema, sanityCheckDescriptor } from './descriptor.js';
 
 /**
@@ -62,6 +63,8 @@ export interface AgentRunContext {
    * watching. Must not throw.
    */
   onExchange?: (exchange: AgentExchange) => void;
+  /** Receives what the run thinks a panel would add to the device's page. Must not throw. */
+  onPanelAdvice?: (advice: PanelAdvice) => void;
 }
 
 /**
@@ -308,6 +311,8 @@ export interface AgentAuth {
 /** The last candidate the model submitted, valid or not. */
 export interface SubmitCapture {
   submitted: unknown;
+  /** What came with the accepted one about a panel. */
+  panel?: PanelAdvice;
 }
 
 export interface SubmissionOutcome {
@@ -334,7 +339,37 @@ export function submitMappingSchema(): Record<string, unknown> {
   const schema = z.toJSONSchema(mappingDescriptorSchema, { target: 'draft-7' }) as Record<string, unknown>;
   // `$schema` is metadata about the document, not about the tool input.
   delete schema.$schema;
+  const advice = z.toJSONSchema(panelAdviceSchema, { target: 'draft-7' }) as Record<string, unknown>;
+  delete advice.$schema;
+  schema.properties = { ...(schema.properties as object), panel: advice };
   return schema;
+}
+
+/**
+ * The second judgement of a recognition run: whether the page the app draws by
+ * itself does this device justice.
+ *
+ * **Beside the descriptor and never in it.** A descriptor is a strict document
+ * an older build has to go on reading — a hub that rolled back would refuse
+ * every mapping that carried one word more — so the two are parted here, the
+ * moment they arrive, and kept in two columns. And **it never costs a mapping**:
+ * advice that is not shaped right is let go of, and the descriptor stands.
+ */
+const panelAdviceSchema = z
+  .object({
+    title: z.string().min(1).max(60).describe('Two or three words for the panel, such as "Feeding"'),
+    why: z.string().min(1).max(200).describe('One plain sentence for the owner: what it would let them see or do'),
+    brief: z.string().min(1).max(600).describe('For the agent that would make it: what it is for, and which of the mapped parameters belong on it'),
+  })
+  .strict()
+  .describe('Only where the page the app draws by itself is not enough to use this device well. Leave it out for most devices.');
+
+/** The descriptor and the advice that came with it. */
+export function partSubmission(input: unknown): { descriptor: unknown; panel: PanelAdvice | null } {
+  if (typeof input !== 'object' || input === null || !('panel' in input)) return { descriptor: input, panel: null };
+  const { panel, ...descriptor } = input as Record<string, unknown>;
+  const parsed = panelAdviceSchema.safeParse(panel);
+  return { descriptor, panel: parsed.success ? parsed.data : null };
 }
 
 export const SUBMIT_MAPPING_DESCRIPTION =
@@ -349,9 +384,10 @@ export const SUBMIT_MAPPING_DESCRIPTION =
  * re-asking about a device model whose descriptor the model cannot get right.
  */
 export function evaluateSubmission(input: unknown, capture: SubmitCapture): SubmissionOutcome {
-  const parsed = mappingDescriptorSchema.safeParse(input);
+  const { descriptor, panel } = partSubmission(input);
+  const parsed = mappingDescriptorSchema.safeParse(descriptor);
   if (!parsed.success) {
-    capture.submitted = input;
+    capture.submitted = descriptor;
     const issues = parsed.error.issues
       .map((issue) => `- ${issue.path.join('.') || '(root)'}: ${issue.message}`)
       .join('\n');
@@ -367,6 +403,7 @@ export function evaluateSubmission(input: unknown, capture: SubmitCapture): Subm
     };
   }
   capture.submitted = parsed.data;
+  if (panel !== null) capture.panel = panel;
   return { accepted: true, isError: false, text: 'Mapping accepted. You are done — end your reply now.' };
 }
 

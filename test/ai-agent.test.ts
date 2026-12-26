@@ -1,4 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
+import type { SubmitCapture } from '../src/ai/agent-core.js';
 import type { Logger } from '../src/logging.js';
 import type { MappingDescriptor } from '../src/ai/descriptor.js';
 import type { Z2mDevice } from '../src/adapters/zigbee/exposes-mapper.js';
@@ -673,6 +674,27 @@ describe('evaluateSubmission', () => {
       ...validDescriptor,
       endpoints: [{ ...validDescriptor.endpoints[0]!, customFields: [] }],
     });
+  });
+
+  /**
+   * What a run thinks of a panel is parted from the mapping as it arrives: the
+   * descriptor is a strict document an older build has to go on reading, and
+   * advice nobody could use is not worth a good mapping.
+   */
+  it('takes what a run says about a panel beside the descriptor, and never into it', () => {
+    const panel = { title: 'Feeding', why: 'See what was fed today, and feed now.', brief: 'Portions, the schedule and the hopper.' };
+    const capture: SubmitCapture = { submitted: null };
+    expect(evaluateSubmission({ ...validDescriptor, panel }, capture).accepted).toBe(true);
+    expect(capture.submitted).not.toHaveProperty('panel');
+    expect(capture.panel).toEqual(panel);
+
+    const careless: SubmitCapture = { submitted: null };
+    expect(evaluateSubmission({ ...validDescriptor, panel: { title: 'Feeding' } }, careless).accepted).toBe(true);
+    expect(careless).not.toHaveProperty('panel');
+
+    const schema = submitMappingTool().input_schema as { properties: Record<string, object>; required: string[] };
+    expect(schema.properties).toHaveProperty('panel');
+    expect(schema.required).not.toContain('panel');
   });
 });
 

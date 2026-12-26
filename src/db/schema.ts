@@ -552,6 +552,12 @@ export const aiMappings = sqliteTable(
     /** Why a rejected descriptor was rejected — `string[]` as JSON. Kept so a
      *  failed import can be explained, and handed to the agent to repair. */
     problems: text('problems', { mode: 'json' }),
+    /**
+     * What the run that wrote the descriptor thought a panel would add to such
+     * a device's page (`PanelAdvice`), or null. A column of its own because the
+     * descriptor is a strict document the build before this one has to read.
+     */
+    panel: text('panel', { mode: 'json' }),
     provider: text('provider'),
     createdAt: createdAt(),
     /**

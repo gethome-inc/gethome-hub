@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import mqtt from 'mqtt';
-import type { AdapterBus, DeviceRecognition, ProtocolAdapter } from '../adapter.js';
+import type { AdapterBus, DeviceRecognition, PanelAdvice, ProtocolAdapter } from '../adapter.js';
 import type { CapabilityKind, DeviceKind, EndpointState, HubCommand } from '../../schema/index.js';
 import { mergeStatePatch, UnsupportedCommandError } from '../../schema/index.js';
 import {
@@ -38,6 +38,8 @@ export interface ZigbeeAiAssist {
 export interface AppliedAiMapping {
   /** Whether the agent produced this descriptor or somebody uploaded it. */
   source?: 'ai' | 'imported';
+  /** What the run thought a panel would add to the device's page. */
+  panel?: PanelAdvice;
   endpoints: Array<{
     endpointId: number;
     deviceKind: DeviceKind;
@@ -1048,5 +1050,6 @@ function recognitionOf(tracked: TrackedDevice, hash: string): DeviceRecognition 
     uncovered: leftoverProperties(tracked),
     unmapped: tracked.profile.unmapped.filter((property) => !(aiTyped?.has(property) ?? false)),
     exposesHash: hash,
+    ...(tracked.aiMapping?.panel !== undefined ? { panel: tracked.aiMapping.panel } : {}),
   };
 }

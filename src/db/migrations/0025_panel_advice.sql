@@ -1,0 +1,1 @@
+ALTER TABLE `ai_mappings` ADD `panel` text;

@@ -15,6 +15,19 @@ export type AdapterId = 'zigbee' | 'mqtt' | 'matter';
  * `static` was fully understood with no key and no cost, and one reading `ai`
  * is the reason there is a bill.
  */
+/**
+ * What the agent that recognised a device thinks a panel would add to its page,
+ * past the controls and charts the app draws by itself. A suggestion and
+ * nothing more: an app offers it where the device has no panel, and `brief` is
+ * the first message of the conversation that would make one.
+ */
+export interface PanelAdvice {
+  title: string;
+  /** One sentence for whoever lives there. */
+  why: string;
+  brief: string;
+}
+
 export interface DeviceRecognition {
   source: 'static' | 'custom-fields' | 'ai' | 'imported' | 'none';
   /** Properties with no representation at all — what `needsReview` is about. */
@@ -23,6 +36,8 @@ export interface DeviceRecognition {
   unmapped: string[];
   /** Identifies the device *model*, and so its entry in the mapping library. */
   exposesHash?: string;
+  /** Absent for a device whose own page is enough, and for one no agent looked at. */
+  panel?: PanelAdvice;
 }
 
 /**

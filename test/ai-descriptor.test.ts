@@ -410,6 +410,21 @@ describe.skipIf(!handle)('AiDeviceMapper', () => {
     expect(generate).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps what the run thought of a panel, for every device of that model', async () => {
+    const panel = { title: 'Soil', why: 'See when it wants water.', brief: 'Moisture over a week.' };
+    generate.mockImplementation(async (_system, _user, run) => {
+      run?.onPanelAdvice?.(panel);
+      return soilDescriptor;
+    });
+    expect((await mapper.requestMapping(soilProbe, mapExposes(soilProbe)))?.panel).toEqual(panel);
+    // The second of its kind, off the shelf and at no cost.
+    expect((await mapper.requestMapping(soilProbe, mapExposes(soilProbe)))?.panel).toEqual(panel);
+    expect(generate).toHaveBeenCalledTimes(1);
+    // And a run with nothing to say leaves nothing behind it.
+    generate.mockResolvedValue(soilDescriptor);
+    expect(await mapper.requestMapping(soilProbe, mapExposes(soilProbe), { force: true })).not.toHaveProperty('panel');
+  });
+
   it('force-regenerates past the cache and feeds samples into the prompt', async () => {
     await mapper.requestMapping(soilProbe, mapExposes(soilProbe));
     expect(generate).toHaveBeenCalledTimes(1);

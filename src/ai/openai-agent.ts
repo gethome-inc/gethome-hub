@@ -277,6 +277,7 @@ export function createOpenAiMappingAgent(
       // Whatever was submitted last is the run's answer: a valid descriptor is
       // used, an invalid one flows through the mapper's validation and is
       // cached as `rejected` — the same contract the Anthropic loop has.
+      if (capture.panel !== undefined) run?.onPanelAdvice?.(capture.panel);
       if (capture.submitted !== null) return capture.submitted;
 
       if (ranOutOf === 'budget') {

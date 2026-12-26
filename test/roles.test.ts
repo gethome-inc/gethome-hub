@@ -1841,6 +1841,36 @@ describe.skipIf(!handle)('roles and permissions', () => {
     });
   });
 
+  /**
+   * The panels agent's half of the same stream: its frames to whoever may read
+   * its conversations, and a panel being written to the one person it is being
+   * written for — the owner included in who does not hear it.
+   */
+  it('sends the panels agent’s frames to whoever may read it, and a drawing to its own person', async () => {
+    const guest = await watch(guestToken);
+    const member = await watch(memberToken);
+    const owner = await watch(ownerToken);
+    const all = [guest, member, owner];
+    for (const { socket } of all) socket.send(JSON.stringify({ type: 'subscribe', streams: ['automations'] }));
+    await until(() => all.every(({ frames }) => ofType(frames, 'subscribed').length === 1), 'the subscriptions');
+    const at = new Date().toISOString();
+    const memberId = (await app.inject({ method: 'GET', url: '/api/v1/me', headers: auth(memberToken) })).json().id as string;
+    events.emit('panelChat', { sessionId: randomUUID(), phase: 'delta', at, text: 'There.' });
+    events.emit('panelDraft', { surface: 'panels', sessionId: randomUUID(), memberId, callId: 'c', at, html: '<gh-text>Hi' });
+    events.emit('chatTitle', { surface: 'panels', sessionId: randomUUID(), title: 'A panel for the air', at });
+    await until(() => ofType(member.frames, 'chatTitle').length === 1 && ofType(owner.frames, 'chatTitle').length === 1, 'the frames');
+    await settle();
+    expect(ofType(member.frames, 'panelChat')).toHaveLength(1);
+    expect(ofType(owner.frames, 'panelChat')).toHaveLength(1);
+    // Whose it is stays on the hub.
+    expect(ofType(member.frames, 'panelDraft')).toEqual([
+      { type: 'panelDraft', panelDraft: expect.not.objectContaining({ memberId: expect.anything() }) },
+    ]);
+    expect(ofType(owner.frames, 'panelDraft')).toEqual([]);
+    for (const type of ['panelChat', 'panelDraft', 'chatTitle']) expect(ofType(guest.frames, type), type).toEqual([]);
+    for (const { socket } of all) socket.close();
+  });
+
   // ── The two opt-in streams that are a permission's ────────────────────────
 
   /** A socket on a token, everything it hears, and how it ended. */

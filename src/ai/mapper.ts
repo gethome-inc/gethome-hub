@@ -4,6 +4,7 @@ import type { Db } from '../db/client.js';
 import { aiMappings } from '../db/schema.js';
 import type { SettingsService } from '../core/settings.js';
 import type { Logger } from '../logging.js';
+import type { PanelAdvice } from '../adapters/adapter.js';
 import type {
   AppliedAiMapping,
   ZigbeeAiAssist,
@@ -116,7 +117,7 @@ export class AiDeviceMapper implements ZigbeeAiAssist {
       if (cached) {
         if (cached.status === 'rejected') return null;
         const parsed = mappingDescriptorSchema.safeParse(cached.descriptor);
-        return parsed.success ? interpret(parsed.data, sourceOf(cached.source)) : null;
+        return parsed.success ? interpret(parsed.data, sourceOf(cached.source), cached.panel as PanelAdvice | null) : null;
       }
     }
 
@@ -259,6 +260,7 @@ export class AiDeviceMapper implements ZigbeeAiAssist {
     );
 
     let stats: AgentRunStats | null = null;
+    let advice: PanelAdvice | null = null;
     let descriptor: MappingDescriptor;
     try {
       // The system prompt is the provider's, because the two runs do not have
@@ -270,6 +272,9 @@ export class AiDeviceMapper implements ZigbeeAiAssist {
           stats = s;
         },
         onStep: (step) => run?.step(step),
+        onPanelAdvice: (given) => {
+          advice = given;
+        },
         // Present only while the owner has asked for it — the callback's
         // absence is what makes recording free, so this is a conditional
         // spread rather than a handler that checks a flag. See
@@ -314,13 +319,13 @@ export class AiDeviceMapper implements ZigbeeAiAssist {
       return null;
     }
 
-    await this.store(input.device, input.hash, descriptor, 'generated', 'ai', null);
+    await this.store(input.device, input.hash, descriptor, 'generated', 'ai', null, advice);
     await this.recordRun(true, stats);
     await run?.finish(this.outcome(true, stats));
     this.log.info(
       `AI mapping stored for ${input.device.definition?.model ?? input.device.friendly_name} (${descriptor.endpoints.length} endpoint(s)).`,
     );
-    return interpret(descriptor, 'ai');
+    return interpret(descriptor, 'ai', advice);
   }
 
   private outcome(
@@ -478,10 +483,12 @@ export class AiDeviceMapper implements ZigbeeAiAssist {
     status: 'generated' | 'rejected',
     source: 'ai' | 'imported',
     problems: string[] | null,
+    panel: PanelAdvice | null = null,
   ): Promise<void> {
     const { provider } = await this.settings.getAiSettings();
     const row = {
       descriptor: descriptor as Record<string, unknown>,
+      panel,
       status,
       source,
       problems,
@@ -541,6 +548,7 @@ function sourceOf(value: string | null | undefined): 'ai' | 'imported' {
 export function interpret(
   descriptor: MappingDescriptor,
   source: 'ai' | 'imported',
+  panel: PanelAdvice | null = null,
 ): AppliedAiMapping {
   // Typed properties = keys mapped onto real capabilities (they supersede any
   // static custom field); `properties` also includes generic field ids.
@@ -556,6 +564,7 @@ export function interpret(
   }
   return {
     source,
+    ...(panel !== null ? { panel } : {}),
     endpoints: descriptor.endpoints.map((endpoint) => ({
       endpointId: endpoint.endpointId,
       deviceKind: endpoint.deviceKind,

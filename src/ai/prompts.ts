@@ -216,6 +216,13 @@ a search.
 - Finish by calling submit_mapping with the complete MappingDescriptor. Prose is not an answer — a run that ends \
 without a submission produced nothing. If submit_mapping returns errors, fix the descriptor and call it again; a \
 successful submission ends your task.
+- One more judgement goes with the descriptor, in its optional "panel" field: would this device's page be better with \
+a card made for it? The app already draws a switch, sliders, a colour picker, a thermostat's dial, a chart for every \
+reading and a row for every setting. That is enough for a lamp, a plug, a button, a blind or a plain sensor, so leave \
+the field out for those and for most devices. Fill it when the parts only mean something together (a feeder's \
+schedule, portion and hopper), when the device goes through stages, when a reading needs saying what it means, or when \
+a dozen settings are really one picture. It is a suggestion to the owner: nothing is made until they ask, and the \
+mapping comes first and matters more.
 - Map this device, and stop there. Don't propose changes to the hub, to the canonical schema, or to how other \
 devices are handled.
 
