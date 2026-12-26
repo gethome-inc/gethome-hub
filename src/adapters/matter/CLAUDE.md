@@ -149,6 +149,11 @@ update it in the same change.
   Never allowed to throw, like the neighbour read. On the hub this came from,
   the cache held `[{ networkId: "Keti", connected: true }]` for a plug out of
   reach since the hub had restarted on its owner's hotspot.
+- **Bluetooth is what noble says it is, never that the backend loaded, and noble
+  is not left to bring a radio back.** It starts its old HCI socket again, which
+  goes on reading a descriptor it closed: a spinning thread, and other
+  connections' bytes gone. `noble-recovery.ts` takes the socket away first, and
+  its test runs the real noble. `docs/matter.md` has the rest.
 - **matter.js logs at the hub's level, never at its own default, which is
   debug.** Nothing set it, so a hub at `LOG_LEVEL=info` wrote every matter.js
   debug line to the journal. With one plug reporting its power, that was
