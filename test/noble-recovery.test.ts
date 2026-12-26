@@ -13,7 +13,7 @@ import { bringRadioBack, type Noble } from '../src/adapters/matter/noble-recover
  * the fault included: started a second time, it reads a descriptor it closed.
  */
 
-const radio = { there: true, up: true };
+const radio = { there: true, up: true, answers: true, version: 0x0b };
 let sockets: FakeSocket[] = [];
 
 class FakeSocket extends EventEmitter {
@@ -46,14 +46,15 @@ class FakeSocket extends EventEmitter {
   }
   setFilter() {}
   write(command: Buffer) {
-    if (!this.isDevUp() || this.starts !== 1) return;
+    if (!this.isDevUp() || !radio.answers || this.starts !== 1) return;
     const [, low, high] = command as unknown as [number, number, number];
     // LE Set Scan Enable, switching it on.
     if (low === 0x0c && high === 0x20 && command[4] === 1) this.scans += 1;
     // Command Complete, with success and enough bytes for any answer.
     const answer = Buffer.concat([
       Buffer.from([0x04, 0x0e, 68, 1, low, high, 0]),
-      Buffer.alloc(64, 0x0b),
+      // Its first byte is the version, to the one command that asks for it.
+      Buffer.alloc(64, radio.version),
     ]);
     queueMicrotask(() => this.emit('data', answer));
   }
@@ -111,6 +112,8 @@ describe('a Bluetooth radio that goes and comes back', () => {
     sockets = [];
     radio.there = true;
     radio.up = true;
+    radio.answers = true;
+    radio.version = 0x0b;
     listeners.exit = new Set(process.listeners('exit'));
     listeners.SIGINT = new Set(process.listeners('SIGINT'));
   });
@@ -144,6 +147,43 @@ describe('a Bluetooth radio that goes and comes back', () => {
     expect(sockets.some((socket) => socket.readsWhatIsNotIts)).toBe(false);
     // One for each time it came back, and none for each look in between.
     expect(sockets).toHaveLength(4);
+  });
+
+  it('is used again when it went a second time before it had answered', async () => {
+    const { noble, said } = await start();
+    radio.answers = false;
+    for (const _ of [1, 2, 3]) {
+      radio.up = false;
+      await vi.advanceTimersByTimeAsync(1_100);
+      radio.up = true;
+      await vi.advanceTimersByTimeAsync(6_100);
+    }
+    // noble said it once, whatever happened since.
+    expect(said).toEqual(['poweredOn', 'poweredOff']);
+    radio.up = false;
+    await vi.advanceTimersByTimeAsync(1_100);
+    radio.answers = true;
+    radio.up = true;
+    await vi.advanceTimersByTimeAsync(6_100);
+    expect(noble.state).toBe('poweredOn');
+    expect(sockets.some((socket) => socket.readsWhatIsNotIts)).toBe(false);
+  });
+
+  it('is left alone when it is too old to be of use', async () => {
+    radio.version = 0x05;
+    const { said } = await start();
+    expect(said).toEqual(['unsupported']);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(said).toEqual(['unsupported']);
+    expect(sockets).toHaveLength(1);
+    // And it can still go and come back without harm.
+    radio.up = false;
+    await vi.advanceTimersByTimeAsync(1_100);
+    radio.up = true;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(said).toEqual(['unsupported', 'poweredOff', 'unsupported']);
+    expect(sockets).toHaveLength(2);
+    expect(sockets.some((socket) => socket.readsWhatIsNotIts)).toBe(false);
   });
 
   it('is found when it appears after the hub has started', async () => {
@@ -197,7 +237,9 @@ describe('a Bluetooth radio that goes and comes back', () => {
     expect(sockets.at(-1)?.scans).toBe(1);
   });
 
-  // When this fails, noble does it by itself, and `noble-recovery.ts` can go.
+  // When this fails, noble no longer starts a socket twice, and
+  // `noble-recovery.ts` may be able to go. A repair in the native module
+  // would not show here: this socket is the test's.
   it('is still not brought back by noble', async () => {
     const { noble } = await start(false);
     radio.up = false;

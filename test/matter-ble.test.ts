@@ -153,6 +153,21 @@ describe.runIf(process.platform === 'linux')('Bluetooth for pairing', () => {
     expect(onChange).toHaveBeenCalledTimes(3);
   });
 
+  it('is not left to noble when the radio goes', async () => {
+    const socket = Object.assign(new EventEmitter(), { stop: vi.fn() });
+    const hci = Object.assign(new EventEmitter(), {
+      _socket: socket,
+      _isStarted: true,
+      _userChannel: false,
+      init: vi.fn(),
+    });
+    const noble = Object.assign(new StandInNoble(), { _bindings: { _hci: hci } });
+    await withNoble(() => noble, () => installBle(environment('ble-gone'), { wanted: true, log }));
+    noble.say('poweredOff');
+    expect(socket.stop).toHaveBeenCalledTimes(1);
+    expect(hci._socket).not.toBe(socket);
+  });
+
   it('is not awaited for ever from a radio that says nothing', async () => {
     vi.useFakeTimers();
     const noble = new StandInNoble();

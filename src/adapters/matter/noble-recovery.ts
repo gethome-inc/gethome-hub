@@ -11,8 +11,8 @@ import { EventEmitter } from 'node:events';
  * radio is then lost for good, the thread spins on a closed descriptor and
  * takes a whole core, and as soon as the hub opens a connection that is given
  * the same number, the thread reads that connection's bytes instead: requests
- * to the hub go unanswered. It takes a bluetoothd restart, which an update of
- * the system's bluez is, or `rfkill` blocking and unblocking the radio.
+ * to the hub go unanswered. `rfkill` blocking and unblocking the radio does it,
+ * and a restart of bluetoothd can, which an update of the system's bluez is.
  *
  * And where there was no radio when noble started, it never looks again, so one
  * that is slow to appear at boot is missed until the hub restarts.
@@ -37,7 +37,7 @@ interface HciSocket extends EventEmitter {
 }
 
 /** noble's `Hci`, as far as this goes into it. */
-interface Hci {
+interface Hci extends EventEmitter {
   _socket: HciSocket;
   _bound?: boolean;
   /** Whether its start came to an end, after which it looks at the radio every second. */
@@ -79,6 +79,7 @@ function hciOf(noble: Noble): Hci | undefined {
   const hci = (noble as { _bindings?: { _hci?: Partial<Hci> | null } })._bindings?._hci;
   return hci?._socket !== undefined &&
     typeof hci.init === 'function' &&
+    typeof hci.on === 'function' &&
     typeof hci._isStarted === 'boolean' &&
     // The user channel takes the radio from bluetoothd, and the hub never asks for it.
     hci._userChannel === false
@@ -120,10 +121,11 @@ export function bringRadioBack(noble: Noble): void {
     if (!hci._isStarted) hci.init();
   };
 
-  noble.on('stateChange', (state) => {
-    if (state === 'poweredOn') return;
-    const hci = hciOf(noble);
-    if (hci === undefined || hci._socket instanceof NoSocket) return;
+  const hear = (hci: Hci, state: string) => {
+    if (state === 'poweredOn' || hci._socket instanceof NoSocket) return;
+    // A radio older than Bluetooth 4: up, and of no use. A new socket would be
+    // told the same, and that one after it, every few seconds for ever.
+    if (state === 'unsupported' && hci._isStarted) return;
     const gone = hci._socket;
     Socket = gone.constructor as new () => HciSocket;
     hci._socket = new NoSocket() as unknown as HciSocket;
@@ -133,5 +135,19 @@ export function bringRadioBack(noble: Noble): void {
     retired.push(gone);
     looking = setInterval(() => look(hci), LOOK_EVERY_MS);
     looking.unref();
+  };
+
+  // noble's first word is only the sign that its `Hci` exists. From then on it
+  // is the `Hci` that is listened to, because noble keeps a word that is the
+  // same as its last to itself: a radio that goes a second time before it was
+  // ever `poweredOn` again is not mentioned, and is started twice.
+  let listening = false;
+  noble.on('stateChange', (state) => {
+    if (listening) return;
+    const hci = hciOf(noble);
+    if (hci === undefined) return;
+    listening = true;
+    hci.on('stateChange', (word: string) => hear(hci, word));
+    hear(hci, state);
   });
 }

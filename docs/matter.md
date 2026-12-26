@@ -84,12 +84,13 @@ minutes for an accessory nothing was listening for.
 every second whether a radio that went down is up again, and then starts its old
 socket a second time. That closes the descriptor and goes on reading its number:
 the radio never returns, a thread takes a whole core, and the next connection
-the hub opens under that number has its bytes read away. An update of bluez
-restarts bluetoothd and does it, and so does `rfkill`. The hub takes the socket
+the hub opens under that number has its bytes read away. `rfkill` does it, and a
+restart of bluetoothd can, which an update of bluez is. The hub takes the socket
 away the moment the radio goes, looks for the radio itself every five seconds,
 and gives noble a new socket once it is up, one that was missing at boot
 included. It goes into noble's private fields to do that, so its test runs the
-real noble, and one of its tests fails on the day noble no longer needs it.
+real noble, and one of its tests fails on the day noble stops starting a socket
+twice.
 
 It is installed into the matter.js `Environment` **before** the controller is
 constructed. Afterwards it is a transport nothing is holding, and the hub logs
