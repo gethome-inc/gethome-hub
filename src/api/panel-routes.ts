@@ -328,12 +328,14 @@ export function registerPanelRoutes(app: FastifyInstance, deps: PanelRouteDeps):
         glance: z.string().max(20_000).optional(),
         title: z.string().min(1).max(60).optional(),
         page: z.boolean().optional(),
+        /** The design kit it was written for; this hub's own where it is one this hub hasn't got. */
+        kit: z.number().int().min(1).max(999).optional(),
       })
       .strict()
       .parse(request.body);
     const device = body.place === HOME_PLACE ? null : deps.getDevice(body.place);
     if (device === undefined) return missing(reply);
-    const kit = panels.kits.current;
+    const kit = (body.kit === undefined ? null : panels.kits.get(body.kit)) ?? panels.kits.current;
     const html = body.html ?? '';
     const reading = readPanel([{ path: 'index.html', text: html }], kit, deps.context(body.place));
     const face = html === '' ? { glance: null, problems: [] } : compileGlance(body.glance ?? html, kit);
@@ -341,7 +343,7 @@ export function registerPanelRoutes(app: FastifyInstance, deps: PanelRouteDeps):
       problems: [...reading.problems, ...face.problems.map((message) => ({ level: 'warning' as const, where: 'gh-glance', message }))],
       uses: { devices: reading.devices, scenes: reading.scenes },
       glance: face.glance,
-      kit: panels.kits.describe(),
+      kit: { version: kit.version, sha256: kit.sha256 },
       ...(device ? { signals: describeSignals(kit, device).map((note) => ({ ...note, recorded: kit.catalog.signals[note.name]?.history === true })) } : {}),
       ...(body.page && html !== '' ? { page: isWholePage(html) ? html : wrapPanel(html, body.title ?? 'Panel', kit.version) } : {}),
     };
