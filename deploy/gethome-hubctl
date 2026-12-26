@@ -3,6 +3,7 @@
 #
 #   gethome-hubctl start|stop|restart|status|logs|zigbee|pairing-code|uninstall
 #   gethome-hubctl claim --name "Georgy" [--device "Georgy's Mac"]
+#   gethome-hubctl owner-code [--list | --as <member id> | --new]
 #
 # Everything here is systemd underneath; the point of the wrapper is that a
 # person — or GetHome Studio over SSH — should not have to know the names of
@@ -19,6 +20,12 @@
 # So this reads the code and claims the hub in one round trip, and prints the
 # token. Studio stores it and never shows a code. Phones and other Macs still
 # use codes, because they have no way in: the owner mints an invite for them.
+#
+# `owner-code` is the same argument once the hub has an owner and nobody can be
+# them any more. Every code that lets an owner in is made by an owner, so a home
+# whose one owner lost their one device had `uninstall` and nothing else. Root
+# here can already read and change everything the hub keeps; this is the way to
+# use that which leaves the home as it was, and it is written in the home's log.
 
 set -uo pipefail
 
@@ -40,6 +47,9 @@ if [[ $(id -u) -ne 0 ]]; then SUDO="sudo"; fi
 
 # The hub's account, which owns DATA_DIR. install.sh has only ever named it this.
 HUB_USER="${GETHOME_USER:-gethome}"
+
+# Where `owner-code` leaves its proof for the hub to read — src/core/owner-proof.ts.
+OWNER_PROOF="$DATA_DIR/owner-proof"
 
 die() { echo "gethome-hubctl: $*" >&2; exit 1; }
 
@@ -264,6 +274,7 @@ cmd_pairing_code() {
   if grep -q '"claimed":true' <<<"$info"; then
     echo "This hub is already claimed, so it has no pairing code." >&2
     echo "To add another device, have the owner create an invite in the app." >&2
+    echo "If no owner can sign in any more: sudo gethome-hubctl owner-code" >&2
     return 2
   fi
   echo "The hub is unclaimed but the pairing code file is missing from ${DATA_DIR}." >&2
@@ -319,6 +330,144 @@ cmd_claim() {
 
   printf '@@HUBID:%s@@\n' "$hub_id"
   printf '@@TOKEN:%s@@\n' "$token"
+}
+
+# Ask the hub something only this machine can ask, and print what it answered
+# with the HTTP status on a line of its own at the end. $1 is what goes in the
+# request beside the proof, starting with a comma, or nothing.
+#
+# The proof is a file: 32 random bytes in the hub's own directory, and the same
+# bytes in the request (src/core/owner-proof.ts). It is written as the hub's
+# account, like everything here that touches that directory, over whatever stood
+# at the name rather than through it, and it goes to curl on standard input,
+# because an argument is something every account on the machine can read. The hub
+# deletes one that worked; the trap is for one that did not.
+ask_as_owner() {
+  local proof
+  proof="$(od -An -N32 -v -tx1 /dev/urandom | tr -d ' \n')"
+  [[ ${#proof} -eq 64 ]] || return 1
+  trap 'as_hub rm -f "$OWNER_PROOF" 2>/dev/null' EXIT
+  # shellcheck disable=SC2016  # $1 is the inner shell's own argument.
+  printf '%s\n' "$proof" \
+    | as_hub sh -c 'umask 077; rm -f "$1" && set -C && cat > "$1"' sh "$OWNER_PROOF" \
+    || return 1
+  printf '{"proof":"%s"%s}' "$proof" "${1:-}" \
+    | curl -sS --max-time 20 -w '\n%{http_code}' -X POST "${API}/hub/owner-code" \
+        -H 'Content-Type: application/json' --data-binary @- 2>/dev/null
+}
+
+cmd_owner_code() {
+  local list="" as="" new=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --list) list=1; shift ;;
+      --new) new=1; shift ;;
+      --as)
+        as="${2:-}"
+        [[ "$as" =~ ^[0-9A-Fa-f-]{36}$ ]] || die "--as needs a member id, as --list prints it"
+        shift 2 ;;
+      *) die "unknown option $1" ;;
+    esac
+  done
+  [[ $(( ${#list} + ${#new} + (${#as} > 0) )) -le 1 ]] \
+    || die "--list, --as and --new are three different questions: ask one"
+  # Asked nothing, it asks back, and a script has nobody there to answer.
+  if [[ -z "$list$as$new" && ! -t 0 ]]; then
+    die "say which: --list, --as <member id> or --new"
+  fi
+
+  local info
+  info="$(hub_info)" || true
+  [[ -n "$info" ]] || die "the hub isn't answering on port ${PORT}. Try: gethome-hubctl status"
+  if ! grep -q '"claimed":true' <<<"$info"; then
+    echo "Nobody owns this hub yet, so there is nobody to let back in." >&2
+    echo "Its pairing code makes you the owner: sudo gethome-hubctl pairing-code" >&2
+    return 2
+  fi
+  # For Studio, which asks with one of the three and checks whose code it got.
+  [[ -z "$list$as$new" ]] \
+    || printf '@@HUBID:%s@@\n' "$(sed -n 's/.*"hubId":"\([^"]*\)".*/\1/p' <<<"$info")"
+
+  if [[ -z "$as$new" ]]; then
+    local owners
+    owners="$(owner_answer "")" || return
+    if [[ -n "$list" ]]; then
+      printf '@@OWNERS:%s@@\n' "$owners"
+      return 0
+    fi
+    as="$(choose_owner "$owners")" || return
+    [[ "$as" != new ]] || { as=""; new=1; }
+  fi
+
+  local who=',"newOwner":true' answer code
+  [[ -n "$new" ]] || who=",\"memberId\":\"$as\""
+  answer="$(owner_answer "$who")" || return
+  code="$(sed -n 's/.*"code":"\([0-9]*\)".*/\1/p' <<<"$answer")"
+  [[ -n "$code" ]] || die "the hub answered, but without a code."
+  printf '@@OWNER_CODE:%s@@\n' "$code"
+  echo "Code: ${code:0:4} ${code:4}"
+  echo "Enter it in gethome on your phone or in gethome studio, on the same network."
+  echo "It works once, for 15 minutes. The home's activity says that it was made."
+}
+
+# The body of the hub's answer to `ask_as_owner`, or a sentence on why there is
+# none. 4 is a hub too old to be asked: this script is newer than the build
+# that is running, as it is after a rollback.
+owner_answer() {
+  local said status
+  said="$(ask_as_owner "$1")" || said=""
+  status="${said##*$'\n'}"
+  said="${said%$'\n'*}"
+  case "$status" in
+    200|201) printf '%s' "$said" ;;
+    404)
+      if grep -q '"unknown_member"' <<<"$said"; then
+        echo "gethome-hubctl: that member isn't an owner of this home. See: gethome-hubctl owner-code --list" >&2
+        return 1
+      fi
+      echo "The build this hub is running can't do this yet." >&2
+      echo "Update it first, which changes nothing in the home: sudo gethome-hubctl update" >&2
+      return 4 ;;
+    403)
+      echo "gethome-hubctl: the hub didn't accept this machine's proof. Is its data in ${DATA_DIR}?" >&2
+      return 1 ;;
+    *)
+      echo "gethome-hubctl: the hub refused (${status:-no answer}). Its log may say why: gethome-hubctl logs" >&2
+      return 1 ;;
+  esac
+}
+
+# Which owner is at the keyboard: prints a member id, or `new`. The list is the
+# hub's JSON and a name in it is whatever somebody typed, so Python reads it —
+# as `json_string` has Python write one — and leaves out what is not a
+# character a terminal shows.
+choose_owner() {
+  local lines count picked
+  lines="$(python3 -c '
+import json, sys
+for owner in json.load(sys.stdin)["owners"]:
+    name = "".join(c if c.isprintable() else " " for c in owner["name"])
+    seen = (owner.get("lastUsedAt") or "")[:10]
+    print(owner["memberId"], name + (", last here " + seen if seen else ""))
+' <<<"$1" 2>/dev/null)" || die "couldn't read the owners. Try: gethome-hubctl owner-code --new"
+  count="$(grep -c . <<<"$lines")"
+  {
+    echo "Who are you?"
+    awk '{ sub(/^[^ ]+ /, ""); printf "  %d  %s\n", NR, $0 }' <<<"$lines"
+    echo "  n  somebody new: a second owner of this home"
+    echo "Coming back as an owner leaves the devices they had signed in. If one was"
+    echo "lost or stolen, choose n, then remove that owner in the app."
+    printf 'Number or n: '
+  } >&2
+  read -r picked || return 1
+  if [[ "$picked" == n || "$picked" == N ]]; then
+    echo new
+  elif [[ "$picked" =~ ^[0-9]{1,3}$ ]] && (( 10#$picked >= 1 && 10#$picked <= count )); then
+    sed -n "$((10#$picked))s/ .*//p" <<<"$lines"
+  else
+    echo "Left alone." >&2
+    return 1
+  fi
 }
 
 # Minimal JSON string escaping — names come from a person and can contain
@@ -488,6 +637,7 @@ case "${1:-}" in
   pairing-code) shift; cmd_pairing_code "$@" ;;
   mqtt) shift; cmd_mqtt "$@" ;;
   claim) shift; cmd_claim "$@" ;;
+  owner-code) shift; cmd_owner_code "$@" ;;
   version) shift; cmd_version "$@" ;;
   update) shift; cmd_update "$@" ;;
   rollback) shift; cmd_rollback "$@" ;;
@@ -505,6 +655,8 @@ gethome-hubctl — control the GetHome Hub
                               new passwords and restarts what needs them
   claim --name "Your name" [--device "This Mac"]
                               become the owner and print a token
+  owner-code                  a code to get back in, when no owner can sign in
+      [--list | --as <member id> | --new]
   version                     which build is running, and what else is installed
   update [--branch main]      install the latest build; goes back by itself if
                               the new one doesn't start

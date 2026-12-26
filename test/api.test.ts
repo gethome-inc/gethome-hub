@@ -172,7 +172,7 @@ describe.skipIf(!handle)('hub API', () => {
       // older hub strips the unknown `memberId` and answers with an ordinary
       // invite — which adds the duplicate person the whole feature exists to
       // stop, with nothing on the way back to say so.
-      pairing: { signInCodes: true },
+      pairing: { signInCodes: true, ownerCodes: true },
       // Presence again, and both say what an app needs to know before it
       // offers anything: the stream kinds the hub relays, how many cameras at
       // once and how many of those one API key may open, and the kinds of

@@ -120,9 +120,10 @@ serving it, not a security boundary.
 
 ## Who can talk to the hub
 
-- **Every request but three needs a token.** Only the public `GET /hub`, the
-  claim, and `POST /hub/proof` — the hub proving it is itself to an app that
-  already holds one of its tokens — need none. A token comes from the claim
+- **Every request but four needs a token.** Only the public `GET /hub`, the
+  claim, `POST /hub/proof` — the hub proving it is itself to an app that
+  already holds one of its tokens — and `POST /hub/owner-code`, which answers
+  the hub's own machine and nobody else, need none. A token comes from the claim
   flow, or is an API key a member made for their own software, and is never
   handed to a page — see [`api.md`](api.md#claiming).
 - **An app follows a hub to a new address only once it has proved itself
@@ -133,6 +134,15 @@ serving it, not a security boundary.
   hub signs only for an address it holds, on the port the request reached it
   on; an impostor can neither compute it
   nor relay it — [`api.md`](api.md#following-a-hub-to-a-new-address-post-hubproof).
+- **Whoever has root on the hub's machine can become an owner of the home.**
+  They could always read and change everything the hub keeps. `gethome-hubctl
+  owner-code` turns that into a way back for a home whose owner lost their only
+  device, and writes a line in the activity log each time
+  ([`api.md`](api.md#getting-back-in-post-hubowner-code)). So the machine's
+  password matters as much as an owner's phone does. **Removing somebody from
+  the home does not take away an SSH key they have on the machine**: a computer
+  that set the hub up keeps one, in `~/.ssh/authorized_keys` of the account it
+  signs in to. Delete its line there when somebody with such a computer leaves.
 - **No web page can use it.** The hub sends no CORS headers, so a browser
   refuses to read its answers cross-origin, and a page cannot attach an
   `Authorization` header without a preflight the hub answers with a `404`.

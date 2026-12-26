@@ -9,7 +9,8 @@ import { looksLikeApiKey } from '../core/crypto.js';
  * What an API key may do on a route — declared on every route, and checked
  * before anything else about a request made with a key.
  *
- *  - `public` — no credential at all: `GET /hub`, `POST /pair`, `POST /hub/proof`.
+ *  - `public` — no credential at all: `GET /hub`, `POST /pair`, `POST /hub/proof`
+ *    and `POST /hub/owner-code`, which asks for a proof of its own instead.
  *  - `read` — any key. Only a `GET` may be this: reading the home is what a
  *    key gives without being asked, and a route that changes something and
  *    says `read` would be every key's to call.

@@ -6,7 +6,9 @@ Base URL: `http://<hub>:8420/api/v1`. JSON everywhere. Discover hubs via mDNS
 ## Authentication
 
 `GET /hub` is public (discovery/health), and so are `POST /pair` and
-`POST /hub/proof`. Everything else requires `Authorization: Bearer <token>`,
+`POST /hub/proof`. `POST /hub/owner-code` needs no token either, and answers
+nobody but [the hub's own machine](#getting-back-in-post-hubowner-code).
+Everything else requires `Authorization: Bearer <token>`,
 where the token is a member's — from [claiming](#claiming) — or one of a
 member's [API keys](#api-keys). A member token may also ride `?token=`, which
 the apps' sockets have used; an API key may do that on the WebSocket only.
@@ -77,6 +79,10 @@ the code is a one-time proof of physical access, not a password.
    for that member, so a second phone, or the same phone after the app was
    deleted and installed again, comes back as **the same person**. See
    [below](#signing-in-again-post-invites-with-a-memberid).
+5. Both of those need somebody who is in the home to ask. When no owner can
+   sign in any more, `gethome-hubctl owner-code` **on the hub's own machine**
+   makes the same two codes for an owner — see
+   [below](#getting-back-in-post-hubowner-code).
 
 **On the hub's own machine there is a shorter route.** `gethome-hubctl claim
 --name "…" --device "…"` reads the code and claims in one step, printing
@@ -259,9 +265,10 @@ than no button.
 
 | Method & path | Needs | Notes |
 |---|---|---|
-| `GET /hub` | — | `{hubId, name, version, build?, apiVersion, claimed, zigbee: {enabled, connected}, radio: {budget, mode, matter, canRunBoth}}`. `name` is the home's name — see [below](#the-hubs-name-is-the-homes-name). `build` is CI's stamp (`<version>-<sha>-<branch>`) and names the release directory on the machine — `version` alone reads the same before and after an update, so it can't answer "did my update land?". Absent on a hub built from source. `zigbee.connected` is Zigbee2MQTT's bridge reporting itself online, not merely that the broker is up, so an app can say "plug a coordinator in" instead of showing an empty section; `zigbee.problem` is [below](#why-zigbee-is-down-zigbeeproblem); `zigbee.permitJoin: {active, remainingSeconds}` is the live join window and is [below](#the-zigbee-join-window). `radio` is [further below](#radio-get-hub-and-put-settingsradio). `history: {bucketSeconds, retentionDays}` (300 and 7 today) is present only on a hub that records readings — its *absence* is how an older hub says it doesn't, see [below](#recorded-readings-get-devicesidhistory). `portraits: {model, maxPerDevice, budgetBytes}` is the same shape of answer for device portraits: present means this hub can draw them, and whether a *key* has been saved is a different question `GET /settings/ai` answers — see [below](#device-portraits). `matter: {bluetooth, bluetoothReason?, wifi, commissioning, settlingUntil?}` is present only while Matter is running and says what pairing this hub can actually do — and, in `settlingUntil`, whether it has finished finding the devices it already owns — see [below](#pairing-a-matter-accessory). `pairing: {signInCodes: true}` is presence-means-capability once more, and the one where reading it matters most: an app that does not find it **must not** ask for a sign-in code, because an older hub strips the unknown field and answers with an ordinary invite — see [below](#signing-in-again-post-invites-with-a-memberid). `wifiNetworks: {available, reason?}` is present on a hub that can be told about another Wi-Fi network before it is moved — `available: false` with `reason` `"no-networkmanager"` or `"not-installed"` when this machine cannot — see [below](#wi-fi-networks-settingswifi). `apiKeys: {grantable}` is present on a hub that takes [API keys](#api-keys), and lists the permissions a key may be given. `mqtt: {deviceAccounts: {available, reason?, max}}` is present on a hub that can give each device [its own broker account](#a-broker-account-for-each-device-mqttdevice-accounts) — `available: false` with `reason: "not-installed"` when this machine cannot — and an app that does not find `available: true` there hands a board the shared `gethome` account from `GET /settings/mqtt`, as before. `aiRuns: {before: true, maxLimit}` is present on a hub whose `GET /ai/runs` reads a page at a time (`before`, in the [route table](#rest-routes)) — an app that does not find it asks for one page and stops, because an older hub strips `before` and answers the newest page again. `roomPictures: {model, maxPerRoom, maxPhotos}` is present on a hub that [draws rooms](#room-pictures). `photos: {kinds: ["room","portrait","chat"], minFreeBytes, chatRetainDays}` is present on a hub that can [keep photos](#photos-the-hub-keeps) — an app that does not find it never sends `keepPhotos` and says what it always said: photos stay on the device that took them. `chat: {models: true, stop: true, retry: true, efforts: ["low","medium","high"], images: {maxCount, maxBytes, mediaTypes}}` is present on a hub whose chat routes take a message's own `model`, `effort` and photos — an app that does not find it must offer none of the three, because an older hub strips them and answers 201; see [below](#what-a-chat-message-can-carry-model-effort-attachments). `chat.stop` says a running round can be [stopped part-way](#stopping-a-round-post-chatidstop) — an older hub answers that route 404, so an app that does not find it offers no stop — and `chat.retry` the same for [asking a failed round again](#asking-a-failed-round-again-post-chatidretry). `automations: {status: true, devices: true, problems: true, origin: true}` is present on a hub that says [whether each rule is working](#whether-a-rule-is-working) and [which devices it uses](#the-devices-a-rule-uses) — both ride on every rule such a hub sends, so the block is for a home with no rule yet to look for them on — and, with `problems`, that [marks the steps of a run that were a problem](#what-a-run-says), and, with `origin`, that every rule says [who added it and how](#where-a-rule-came-from). `cameras: {kinds, maxStreams, maxStreamsPerKey}` and `panels: {perDevice, kinds: {web: {maxBytes, maxFiles}}}` are the same answer for [cameras](#cameras) and [panels](#panels): what this hub relays and how many at once (and how many of those one API key may open — newer than the rest of the block), and which kinds of panel it keeps — each with its own bounds — and how many a device holds. A hub without them has never heard of either, so an app offers neither; a client offers a kind of panel only where `panels.kinds` names it |
+| `GET /hub` | — | `{hubId, name, version, build?, apiVersion, claimed, zigbee: {enabled, connected}, radio: {budget, mode, matter, canRunBoth}}`. `name` is the home's name — see [below](#the-hubs-name-is-the-homes-name). `build` is CI's stamp (`<version>-<sha>-<branch>`) and names the release directory on the machine — `version` alone reads the same before and after an update, so it can't answer "did my update land?". Absent on a hub built from source. `zigbee.connected` is Zigbee2MQTT's bridge reporting itself online, not merely that the broker is up, so an app can say "plug a coordinator in" instead of showing an empty section; `zigbee.problem` is [below](#why-zigbee-is-down-zigbeeproblem); `zigbee.permitJoin: {active, remainingSeconds}` is the live join window and is [below](#the-zigbee-join-window). `radio` is [further below](#radio-get-hub-and-put-settingsradio). `history: {bucketSeconds, retentionDays}` (300 and 7 today) is present only on a hub that records readings — its *absence* is how an older hub says it doesn't, see [below](#recorded-readings-get-devicesidhistory). `portraits: {model, maxPerDevice, budgetBytes}` is the same shape of answer for device portraits: present means this hub can draw them, and whether a *key* has been saved is a different question `GET /settings/ai` answers — see [below](#device-portraits). `matter: {bluetooth, bluetoothReason?, wifi, commissioning, settlingUntil?}` is present only while Matter is running and says what pairing this hub can actually do — and, in `settlingUntil`, whether it has finished finding the devices it already owns — see [below](#pairing-a-matter-accessory). `pairing: {signInCodes: true, ownerCodes: true}` is presence-means-capability once more, and the one where reading it matters most: an app that does not find it **must not** ask for a sign-in code, because an older hub strips the unknown field and answers with an ordinary invite — see [below](#signing-in-again-post-invites-with-a-memberid). `pairing.ownerCodes: true` says `gethome-hubctl owner-code` works on this hub's machine — see [below](#getting-back-in-post-hubowner-code). `wifiNetworks: {available, reason?}` is present on a hub that can be told about another Wi-Fi network before it is moved — `available: false` with `reason` `"no-networkmanager"` or `"not-installed"` when this machine cannot — see [below](#wi-fi-networks-settingswifi). `apiKeys: {grantable}` is present on a hub that takes [API keys](#api-keys), and lists the permissions a key may be given. `mqtt: {deviceAccounts: {available, reason?, max}}` is present on a hub that can give each device [its own broker account](#a-broker-account-for-each-device-mqttdevice-accounts) — `available: false` with `reason: "not-installed"` when this machine cannot — and an app that does not find `available: true` there hands a board the shared `gethome` account from `GET /settings/mqtt`, as before. `aiRuns: {before: true, maxLimit}` is present on a hub whose `GET /ai/runs` reads a page at a time (`before`, in the [route table](#rest-routes)) — an app that does not find it asks for one page and stops, because an older hub strips `before` and answers the newest page again. `roomPictures: {model, maxPerRoom, maxPhotos}` is present on a hub that [draws rooms](#room-pictures). `photos: {kinds: ["room","portrait","chat"], minFreeBytes, chatRetainDays}` is present on a hub that can [keep photos](#photos-the-hub-keeps) — an app that does not find it never sends `keepPhotos` and says what it always said: photos stay on the device that took them. `chat: {models: true, stop: true, retry: true, efforts: ["low","medium","high"], images: {maxCount, maxBytes, mediaTypes}}` is present on a hub whose chat routes take a message's own `model`, `effort` and photos — an app that does not find it must offer none of the three, because an older hub strips them and answers 201; see [below](#what-a-chat-message-can-carry-model-effort-attachments). `chat.stop` says a running round can be [stopped part-way](#stopping-a-round-post-chatidstop) — an older hub answers that route 404, so an app that does not find it offers no stop — and `chat.retry` the same for [asking a failed round again](#asking-a-failed-round-again-post-chatidretry). `automations: {status: true, devices: true, problems: true, origin: true}` is present on a hub that says [whether each rule is working](#whether-a-rule-is-working) and [which devices it uses](#the-devices-a-rule-uses) — both ride on every rule such a hub sends, so the block is for a home with no rule yet to look for them on — and, with `problems`, that [marks the steps of a run that were a problem](#what-a-run-says), and, with `origin`, that every rule says [who added it and how](#where-a-rule-came-from). `cameras: {kinds, maxStreams, maxStreamsPerKey}` and `panels: {perDevice, kinds: {web: {maxBytes, maxFiles}}}` are the same answer for [cameras](#cameras) and [panels](#panels): what this hub relays and how many at once (and how many of those one API key may open — newer than the rest of the block), and which kinds of panel it keeps — each with its own bounds — and how many a device holds. A hub without them has never heard of either, so an app offers neither; a client offers a kind of panel only where `panels.kinds` names it |
 | `POST /pair` | — | claim / join, returns `{token, member}`; 401 on bad code, 429 after repeated failures; reuse `claimId` when retrying |
 | `POST /hub/proof` | — | `{nonce, address, tokenId}` → `{hubId, proof}`: this hub proving it is itself **at the address the app dialled**, to an app holding one of its tokens, without the token being sent. `403 proof_refused` for an address that is not this hub's or a token it does not hold — one answer for both. For an app following a saved hub to a new address — see [below](#following-a-hub-to-a-new-address-post-hubproof) |
+| `POST /hub/owner-code` | — · only from the hub's own machine | `{proof}` → `{owners: [{memberId, name, lastUsedAt}]}`; with `memberId` → `201`, a sign-in code for that owner; with `newOwner: true` → `201`, an owner invite. `403 not_on_this_machine` for everybody else, whatever they send. `gethome-hubctl owner-code` is what calls it — see [below](#getting-back-in-post-hubowner-code) |
 | `GET /home` · `PATCH /home` | floor · `home.rename` | `{id, name}`. `PATCH {name}` (trimmed, 1–80 chars) renames the hub *and* the home — they are one name, see [below](#the-hubs-name-is-the-homes-name) |
 | `GET /rooms` · `POST /rooms` · `PATCH /rooms/:id` · `DELETE /rooms/:id` | floor · `home.structure` | `{id, name, zoneId, icon, accent, sortOrder}`. `POST` takes `{name, zoneId?, icon?, accent?, sortOrder?}` — the name is the only required field anywhere here — and `PATCH` takes the same set with every field optional; `zoneId: null` means "in no zone", and `icon: null` / `accent: null` mean "back to the look the app derives" — each different from leaving the field out. `icon`/`accent` are opaque app tokens (1–40 chars, see [below](#rooms-and-zones)). Names are trimmed before they are measured (1–80), an unknown `zoneId` is `404 unknown_zone`, and a new room goes to the *end* of the order. Deleting a room does not delete its devices — they are simply in no room. Every write broadcasts the [`structure` frame](#rooms-and-zones) |
 | `GET /zones` · `POST /zones` · `PATCH /zones/:id` · `DELETE /zones/:id` | floor · `home.structure` | `{id, name, sortOrder}` — the optional layer above rooms, see [below](#rooms-and-zones). `POST {name, sortOrder?}`, `PATCH {name?, sortOrder?}`; a zone carries no look of its own, since nothing draws a zone as a thing. Deleting a zone keeps its rooms and leaves them in none |
@@ -1655,6 +1662,61 @@ replaces, for a code minted in the minute a failed build was live.
 `createSignInCode` writes `role`/`roleId` as the role that member currently
 holds so that even then they arrive at the right level; nothing on the current
 path ever reads them back.
+
+### Getting back in (`POST /hub/owner-code`)
+
+Every code that lets an owner in is made by an owner. That is what keeps
+`member.invite` safe to hand out, and it left one home with no way back: the one
+whose only owner lost their only device. It is not a rare home. Studio claims a
+hub as the computer it runs on, and an invite makes a Member unless somebody
+chose otherwise. What was left was `gethome-hubctl uninstall`, which takes the
+devices, the rules and the history with it.
+
+So the hub's own machine can ask. On it, as root:
+
+```
+sudo gethome-hubctl owner-code                    asks which owner you are
+sudo gethome-hubctl owner-code --list             @@HUBID:…@@  @@OWNERS:{"owners":[…]}@@
+sudo gethome-hubctl owner-code --as <member id>   @@HUBID:…@@  @@OWNER_CODE:12345678@@
+sudo gethome-hubctl owner-code --new              @@HUBID:…@@  @@OWNER_CODE:12345678@@
+```
+
+`--as` makes a [sign-in code](#signing-in-again-post-invites-with-a-memberid)
+for an owner who is coming back, `--new` an invite for another one. **They are
+the same two codes as everywhere else** — eight digits, 15 minutes, once,
+through `POST /pair` — so any app that takes an invite takes these. An owner who
+comes back as themselves leaves the devices they had signed in, so after a loss
+or a theft the answer is `--new`, and then removing the old owner in an app.
+
+The markers are for a program that runs this over SSH, and their names and the
+flags are a contract as `claim`'s are. `@@OWNERS:` holds the route's own JSON on
+one line, the last to come by first; `lastUsedAt` is `null` for somebody who
+never came back after joining. It exits `2` on a hub nobody owns (the pairing
+code is the way in there), `4` when the build that is running is older than the
+script, and `1` for anything else, with the reason on standard error. A program
+reads `pairing.ownerCodes` on `GET /hub` before it asks anybody for a password.
+
+**Why root on that machine is enough.** It can already read and change the
+database under the hub, and `claim` rests on the same argument. This gives it
+nothing new; it leaves the home as it was, and it tells the home.
+
+**How the route knows.** It is public in the sense that no token is asked for,
+and it answers one question before any other: is this the hub's own machine?
+Two things have to be true. The request comes over loopback, and it carries 32
+random bytes that are also in `<data>/owner-proof`, written there within the
+last minute. That directory belongs to the hub's account and nobody else on the
+machine can open it, and a proof is deleted as it is used, so it works once.
+Whatever is missing or wrong, the answer is one `403 not_on_this_machine`.
+
+After that: `409 not_claimed` on a hub nobody owns, `404 unknown_member` for a
+`memberId` that is not an owner's — anybody else is let in by an owner who is
+back — and `400 invalid_target` for both kinds of code at once.
+
+**Every code writes `member.owner-code` to the activity log**, before it is
+handed over. It carries no `memberId`, because no member asked: this is the one
+way into a home that nobody in it granted, so everybody who reads the log can
+see that it was used. `POST /pair` then writes `member.signed-in` or
+`member.joined`, as for any code.
 
 ### Leaving and removing (`DELETE /members/me`, `DELETE /members/:id`)
 
@@ -3571,7 +3633,7 @@ The kinds: `device.command`, `device.added`, `device.removed`,
 `device.mqtt-account`,
 `room.added`, `room.renamed`, `room.removed`, `zone.added`, `zone.renamed`,
 `zone.removed`, `member.joined`, `member.signed-in`, `member.signin-code`,
-`member.left`, `member.removed`,
+`member.owner-code`, `member.left`, `member.removed`,
 `member.renamed`, `member.role-changed`, `role.added`, `role.renamed`,
 `role.changed`, `role.removed`, `home.renamed`, `hub.radio`,
 `hub.radio-stood-down`, `hub.radio-restored`, `hub.services-stopped`,
@@ -3599,7 +3661,9 @@ done *to* a key by a person, so they carry `data.apiKeyId`/`apiKeyName` with no
 The five that move access — `member.role-changed` and the `role.*` four —
 carry `data.memberName` (who did it) and `data.roleName`, with `previousName`
 on a rename and `subjectName` on `member.role-changed` — which
-`member.signin-code` uses too, for the person the code was made for. A permission edit
+`member.signin-code` uses too, for the person the code was made for.
+`member.owner-code` has `subjectName` or `roleName`, for an owner coming back or
+a new one, and no `memberName`: it was made on the hub's own machine. A permission edit
 records **a sentence, never the diff**: this log is read a week later, where
 "Georgy changed what Guest can do" is the whole of what anybody is looking for,
 and the [`access` frame](#what-you-may-do-access) is what tells an app that is

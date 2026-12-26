@@ -92,6 +92,27 @@ People tab, so it joins as you rather than as somebody new.
 `sudo gethome-hubctl pairing-code` is for the other case — installing by hand and
 claiming the hub yourself: it prints the code for as long as nobody has.
 
+## When no owner can sign in
+
+Only an owner can let an owner in, so a home whose one owner lost their one
+device needs another way. It is on the hub itself —
+[get a shell first](../README.md#getting-a-shell-on-the-hub):
+
+```sh
+sudo gethome-hubctl owner-code
+```
+
+It asks which owner you are and prints a code. Enter it in gethome on your phone
+or in gethome studio, as you would an invite. Your devices, rules and history
+stay as they are, and the home's activity says that a code was made.
+
+Coming back as yourself leaves the devices you had signed in. If one was lost or
+stolen, choose *somebody new* instead, and then remove the old owner in the app.
+
+If it says that this build can't do it yet, `sudo gethome-hubctl update` first.
+**A home with two owners never needs any of this**: give the role to somebody
+else in it, or to your own phone.
+
 ## Day to day
 
 Everything here runs *on* the hub — [get a shell first](../README.md#getting-a-shell-on-the-hub).
@@ -101,6 +122,7 @@ sudo gethome-hubctl status          # every service, and what the API says
 sudo gethome-hubctl logs 100
 sudo gethome-hubctl zigbee          # the coordinator, and re-check what's attached
 sudo gethome-hubctl pairing-code    # the code, until the hub is claimed
+sudo gethome-hubctl owner-code      # a way back in, when no owner can sign in
 sudo gethome-hubctl mqtt            # the broker's two shared accounts (--rotate to change them)
 ```
 
