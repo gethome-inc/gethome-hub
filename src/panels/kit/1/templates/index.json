@@ -1,0 +1,22 @@
+[
+  { "id": "climate", "title": "Climate", "for": "A temperature and humidity sensor", "scope": "device", "signals": ["temperature", "humidity"] },
+  { "id": "air", "title": "Air", "for": "A CO₂ or air quality sensor: what it reads, and what to do about it", "scope": "device", "signals": ["co2", "pm25", "temperature", "humidity"] },
+  { "id": "night", "title": "Last night", "for": "A bedroom sensor, read in the morning", "scope": "device", "signals": ["temperature", "humidity", "co2"] },
+  { "id": "heating", "title": "Heating", "for": "A thermostat or a radiator valve", "scope": "device", "signals": ["target", "temperature", "climate"] },
+  { "id": "lamp", "title": "Lamp", "for": "A lamp with brightness and white, and looks to choose between", "scope": "device", "signals": ["on", "level", "warmth"] },
+  { "id": "blind", "title": "Blind", "for": "A blind or a curtain, drawn by the panel itself: drag it in its window", "scope": "device", "signals": ["position"] },
+  { "id": "power", "title": "Power", "for": "A metering plug or a home meter: how much, when, and a way to use less", "scope": "device", "signals": ["power", "energy"] },
+  { "id": "washer", "title": "Washing machine", "for": "Anything with a cycle: washer, dishwasher, dryer", "scope": "device", "signals": ["custom.stage", "custom.progress", "custom.left", "power"] },
+  { "id": "purifier", "title": "Air purifier", "for": "A fan or purifier with speeds and a filter", "scope": "device", "signals": ["on", "fan", "fanMode", "pm25", "custom.filter"] },
+  { "id": "garden", "title": "Garden", "for": "A tank, a pump and dry soil", "scope": "device", "signals": ["custom.litres", "custom.soil", "custom.minutes", "custom.pump"] },
+  { "id": "car", "title": "Car", "for": "A car charger: how full, how far, by when", "scope": "device", "signals": ["power", "custom.charge", "custom.range"] },
+  { "id": "vacuum", "title": "Robot vacuum", "for": "A robot with a few things to tell it", "scope": "device", "signals": ["on", "battery", "custom.stage", "custom.area"] },
+  { "id": "printer", "title": "3D printer", "for": "A long job with temperatures", "scope": "device", "signals": ["custom.progress", "custom.left", "custom.nozzle", "custom.bed"] },
+  { "id": "feeder", "title": "Pet feeder", "for": "A thing done on a timetable, and once by hand", "scope": "device", "signals": ["custom.portion", "custom.feed"] },
+  { "id": "agent", "title": "An AI agent", "for": "A program or an AI agent at work: how far, what it did, what it cost", "scope": "device", "signals": ["custom.stage", "custom.cost"] },
+  { "id": "busy", "title": "When it runs", "for": "A week of anything recorded, hour by hour", "scope": "device", "signals": ["power"] },
+  { "id": "flow", "title": "Energy at home", "for": "Solar, battery, grid and what takes it", "scope": "home", "signals": ["power"] },
+  { "id": "evening", "title": "Evening", "for": "The few devices one part of a day is about, and the scene that ends it", "scope": "home", "signals": [] },
+  { "id": "plants", "title": "Plants", "for": "The same reading of several devices, the driest first", "scope": "home", "signals": [] },
+  { "id": "saved", "title": "Saved today", "for": "A headline: one number worth a card of its own", "scope": "home", "signals": [] }
+]

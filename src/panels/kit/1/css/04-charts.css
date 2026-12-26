@@ -1,0 +1,202 @@
+/* Lines, bars, strips and weeks of hours. */
+@layer gh-kit {
+  gh-chart {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    min-width: 0;
+  }
+  .gh-chart-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .gh-chart-head:has(> .gh-chart-words[hidden]) { justify-content: flex-start; }
+  .gh-chart-words { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+  .gh-chart-words > .gh-label { font-size: 13px; line-height: 18px; }
+  .gh-plot {
+    position: relative;
+    height: 148px;
+    touch-action: pan-y;
+  }
+  .gh-plot[data-size="s"] { height: 96px; }
+  .gh-plot[data-size="l"] { height: 210px; }
+  .gh-plot > svg {
+    position: absolute;
+    inset: 0;
+    display: block;
+    overflow: visible;
+  }
+  .gh-plot-empty {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    padding-bottom: 24px;
+  }
+  .gh-line {
+    fill: none;
+    stroke: var(--tone);
+    stroke-width: 2.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    vector-effect: non-scaling-stroke;
+  }
+  .gh-dot, .gh-end { fill: var(--tone); }
+  .gh-end { stroke: var(--gh-card); stroke-width: 2.5; }
+  .gh-band { fill: var(--tone); opacity: 0.16; }
+  .gh-zone { fill: var(--gh-good); opacity: 0.1; }
+  .gh-floor { stroke: var(--gh-separator); stroke-width: 1; }
+  .gh-notch { stroke: var(--gh-text-tertiary); stroke-width: 1; }
+  .gh-goal { stroke: var(--gh-text-tertiary); stroke-width: 1.5; stroke-dasharray: 0.01 5; stroke-linecap: round; }
+  .gh-tick, .gh-extreme {
+    fill: var(--gh-text-secondary);
+    font: 500 11px var(--gh-font);
+    letter-spacing: 0.01em;
+  }
+  .gh-tick[data-lit] { fill: var(--gh-text); font-weight: 700; }
+  .gh-extreme { fill: var(--gh-text-tertiary); }
+  .gh-column {
+    fill: var(--tone);
+    transition: fill 0.2s;
+    transform-box: fill-box;
+    transform-origin: bottom;
+  }
+  .gh-column[data-muted] { fill: var(--gh-control); }
+  .gh-cursor > line { stroke: var(--gh-text-secondary); stroke-width: 1.25; stroke-dasharray: 4 4; }
+  .gh-cursor > circle { fill: var(--tone); stroke: var(--gh-card); stroke-width: 2.5; }
+
+  /* What a point says, in a small tag beside it. */
+  .gh-tip {
+    position: absolute;
+    top: 0;
+    left: 0;
+    display: flex;
+    align-items: baseline;
+    gap: 4px;
+    height: 25px;
+    padding: 0 8px;
+    border-radius: 9px;
+    background: var(--gh-card);
+    box-shadow: 0 0 0 1px var(--gh-edge), 0 2px 8px rgba(0, 0, 0, 0.06);
+    font-size: 13px;
+    line-height: 25px;
+    font-weight: 500;
+    white-space: nowrap;
+    color: var(--gh-text-secondary);
+    pointer-events: none;
+  }
+  .gh-tip > b { font-weight: 700; color: var(--gh-text); }
+  .gh-tip > i { font-style: normal; font-size: 11px; color: var(--gh-text-tertiary); }
+  .gh-tip > :is(span, i):empty { display: none; }
+
+  .gh-plot > svg[data-fresh] .gh-line {
+    stroke-dasharray: 1;
+    animation: gh-trace 0.95s cubic-bezier(0.45, 0, 0.2, 1) backwards;
+  }
+  .gh-plot > svg[data-fresh] :is(.gh-area, .gh-band, .gh-end, .gh-extreme) { animation: gh-appear 0.7s 0.4s ease-out backwards; }
+  .gh-plot > svg[data-fresh] .gh-column {
+    animation: gh-rise 0.55s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+    animation-delay: calc(var(--i, 0) * 0.35s);
+  }
+  @keyframes gh-trace { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+  @keyframes gh-appear { from { opacity: 0; } }
+  @keyframes gh-rise { from { transform: scaleY(0); } }
+
+  /* The one choice that is a track: a range is a length, and they line up. */
+  .gh-ranges {
+    display: flex;
+    flex: none;
+    padding: 3px;
+    border-radius: 12px;
+    background: var(--gh-tile);
+  }
+  .gh-ranges > button {
+    position: relative;
+    min-width: 38px;
+    height: 27px;
+    padding: 0 9px;
+    border-radius: 9px;
+    font-size: 13px;
+    font-weight: 500;
+    text-align: center;
+    color: var(--gh-text-tertiary);
+    transition: background-color 0.25s, color 0.25s, box-shadow 0.25s;
+  }
+  .gh-ranges > button::after { content: ""; position: absolute; inset: -9px 0; }
+  .gh-ranges > button[aria-pressed="true"] {
+    background: var(--gh-raised);
+    color: var(--gh-text);
+    box-shadow: 0 0 0 0.5px var(--gh-edge), 0 1px 4px rgba(0, 0, 0, 0.07);
+  }
+
+  gh-spark {
+    position: relative;
+    display: inline-block;
+    width: 84px;
+    height: 28px;
+    flex: none;
+  }
+  gh-stat > gh-spark, gh-tile > gh-spark { width: 100%; height: 34px; }
+  gh-spark > svg { display: block; width: 100%; height: 100%; overflow: visible; }
+  gh-spark .gh-line { stroke-width: 2; }
+  gh-spark > i {
+    position: absolute;
+    width: 7px;
+    height: 7px;
+    margin: -3.5px;
+    border-radius: 50%;
+    background: var(--tone);
+    box-shadow: 0 0 0 2px var(--gh-card);
+  }
+  gh-tile gh-spark > i { box-shadow: 0 0 0 2px var(--gh-tile); }
+  gh-spark[data-empty] > * { display: none; }
+
+  gh-strip, gh-heat {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    min-width: 0;
+  }
+  .gh-strip-track {
+    position: relative;
+    height: 26px;
+    overflow: hidden;
+    border-radius: 7px;
+    background: var(--gh-control);
+  }
+  .gh-strip-track > i {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    border-radius: 3px;
+    background: var(--tone);
+  }
+  .gh-strip-foot { position: relative; height: 16px; }
+  .gh-strip-foot > span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+
+  .gh-heat-grid {
+    display: grid;
+    grid-template-columns: 34px repeat(24, minmax(0, 1fr));
+    gap: 3px;
+    align-items: center;
+  }
+  .gh-heat-grid > i {
+    aspect-ratio: 1;
+    min-height: 9px;
+    max-height: 17px;
+    width: 100%;
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--tone) calc(var(--v) * 100%), var(--gh-control));
+  }
+  .gh-heat-grid > i[data-none] { background: var(--gh-control); opacity: 0.45; }
+  .gh-heat-hour { grid-column: span 6; }
+
+  @container panel (max-width: 229px) {
+    .gh-chart-head { flex-direction: column; }
+    .gh-ranges > button { min-width: 0; flex: 1; }
+    .gh-heat-grid { grid-template-columns: 28px repeat(24, minmax(0, 1fr)); gap: 4px 1px; }
+    .gh-heat-grid > i { aspect-ratio: auto; height: 10px; border-radius: 1.5px; }
+  }
+}

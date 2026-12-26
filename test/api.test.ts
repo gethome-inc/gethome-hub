@@ -178,7 +178,7 @@ describe.skipIf(!handle)('hub API', () => {
       // once and how many of those one API key may open, and the kinds of
       // panel it keeps with how big each may be.
       cameras: { kinds: ['snapshot', 'mjpeg'], maxStreams: 4, maxStreamsPerKey: 1 },
-      panels: { perDevice: 4, kinds: { web: { maxBytes: 512 * 1024, maxFiles: 64 } } },
+      panels: { perDevice: 6, kinds: { web: { maxBytes: 512 * 1024, maxFiles: 64 } }, home: 16, versions: 10, kit: { version: 1 } },
     });
   });
 
@@ -461,6 +461,106 @@ describe.skipIf(!handle)('hub API', () => {
     ).toBe(204);
     expect(await wireOf()).not.toHaveProperty('panels');
     await registry.removeDevice(device.id);
+  });
+
+  /**
+   * The rest of a panel's life, over the wire: versions and going back, a draft
+   * nobody has said yes to, the home's own panels, the kit an app draws them
+   * with, and what the history says of each.
+   */
+  it('keeps a panel’s versions, its draft and its memory, and says each change in the history', async () => {
+    adapter.bus!.deviceUpserted({
+      adapter: 'mqtt',
+      externalId: 'versions-device',
+      suggestedName: 'Bedroom air',
+      endpoints: [{ endpointId: 1, deviceKind: 'sensor', capabilities: ['temperature'], primary: 'temperature' }],
+    });
+    await registry.flush();
+    const device = registry.listDevices().find((candidate) => candidate.externalId === 'versions-device')!;
+    const base = `/api/v1/devices/${device.id}/panels/climate`;
+    const call = async (method: string, url: string, payload?: object, token = ownerToken) =>
+      app.inject({ method: method as 'GET', url, headers: auth(token), ...(payload ? { payload } : {}) });
+    const web = (markup: string, more: object = {}) => ({ kind: 'web', title: 'Climate', files: [{ path: 'index.html', dataBase64: Buffer.from(markup).toString('base64') }], ...more });
+
+    // What will not work is said with its line, and is never a refusal.
+    const first = await call('PUT', base, web('<gh-stat signal="temperature"/>\n<gh-stat signal="humidity"/>', { note: 'The first', madeBy: 'studio' }));
+    expect(first.statusCode).toBe(200);
+    expect(first.json()).toMatchObject({
+      changed: true,
+      version: 1,
+      panel: { kit: 1, glance: true, version: 1 },
+      problems: [{ level: 'error', where: 'index.html:2', message: expect.stringContaining('Bedroom air has no `humidity`') }],
+    });
+    const second = await call('PUT', base, web('<gh-stat signal="temperature" size="xl"></gh-stat>', { note: 'Bigger' }));
+    expect(second.json()).toMatchObject({ version: 2, problems: [] });
+    expect((await call('GET', base)).json()).toMatchObject({
+      panel: { version: 2, versions: 2 },
+      versions: [
+        { version: 2, state: 'live', note: 'Bigger', madeBy: 'app', by: { name: 'Georgy' } },
+        { version: 1, state: 'kept', note: 'The first', madeBy: 'studio' },
+      ],
+      data: null,
+    });
+
+    expect((await call('POST', `${base}/restore`, { version: 1 })).json()).toMatchObject({ panel: { version: 3 } });
+    expect((await call('POST', `${base}/restore`, { version: 8 })).statusCode).toBe(404);
+    const old = await call('GET', `${base}/versions/2/files/index.html`, undefined, memberToken);
+    expect(old.body).toContain('size="xl"');
+
+    // A draft is looked at by its number, and is on nobody's page.
+    expect((await call('PUT', base, web('<gh-text>Draft</gh-text>', { draft: true }))).json()).toMatchObject({ version: 4 });
+    expect((await call('GET', `${base}/files/`)).body).not.toContain('Draft');
+    expect((await call('GET', `${base}/versions/4/files/`)).body).toContain('Draft');
+    expect((await call('POST', `${base}/publish`)).json()).toMatchObject({ panel: { version: 4 } });
+    expect((await call('POST', `${base}/publish`)).statusCode).toBe(404);
+    expect((await call('DELETE', `${base}/draft`)).statusCode).toBe(404);
+
+    // Working a panel is the floor, as working a device is.
+    expect((await call('PUT', `${base}/data`, { data: { target: 21 } }, memberToken)).json()).toEqual({ data: { target: 21 } });
+    expect((await call('GET', base)).json()).toMatchObject({ data: { target: 21 } });
+
+    const feed = (await call('GET', '/api/v1/activity')).json() as Array<{ kind: string; message: string }>;
+    expect(feed.filter((row) => row.kind === 'device.panel' && row.message.includes('Climate')).map((row) => row.message)).toEqual([
+      'Georgy changed the panel “Climate” on Bedroom air.',
+      'Georgy went back to version 1 of the panel “Climate” on Bedroom air.',
+      'Georgy changed the panel “Climate” on Bedroom air.',
+      'Georgy installed the panel “Climate” on Bedroom air.',
+    ]);
+    await registry.removeDevice(device.id);
+  });
+
+  it('keeps the home’s own panels, reads one without keeping it, and serves the kit', async () => {
+    const call = async (method: string, url: string, payload?: object) =>
+      app.inject({ method: method as 'GET', url, headers: auth(ownerToken), ...(payload ? { payload } : {}) });
+    const files = [{ path: 'index.html', dataBase64: Buffer.from('<gh-text>Evening</gh-text>').toString('base64') }];
+    expect((await call('PUT', '/api/v1/panels/home/evening', { kind: 'web', title: 'Evening', files })).json()).toMatchObject({ changed: true, panel: { uses: { devices: [], scenes: [] } } });
+    expect((await call('GET', '/api/v1/panels')).json()).toMatchObject({ panels: [{ id: 'evening', title: 'Evening' }] });
+    expect((await call('GET', '/api/v1/panels/home/evening/files/index.html')).body).toContain('/_kit/1/kit.js');
+    // A chat's cards are an agent's to write, and an unknown place is no place.
+    expect((await call('PUT', '/api/v1/panels/chat/evening', { kind: 'web', title: 'Evening', files })).statusCode).toBe(404);
+    expect((await call('GET', '/api/v1/panels/elsewhere/evening')).statusCode).toBe(400);
+    expect((await call('POST', '/api/v1/panels/chat/nothing/keep', { place: 'home' })).statusCode).toBe(404);
+
+    const checked = (await call('POST', '/api/v1/panels/check', { place: 'home', html: '<gh-stat signal="power"></gh-stat><gh-button scene="Nope"></gh-button>' })).json();
+    expect(checked.problems.map((problem: { message: string }) => problem.message)).toEqual([
+      expect.stringContaining('names the device'),
+      expect.stringContaining('no scene called "Nope"'),
+    ]);
+    expect((await call('GET', '/api/v1/panels')).json().panels).toHaveLength(1);
+
+    const script = await call('GET', '/api/v1/panels/kit/1/kit.js');
+    expect(script.statusCode).toBe(200);
+    expect(script.headers['content-type']).toBe('text/javascript; charset=utf-8');
+    const cached = await app.inject({ method: 'GET', url: '/api/v1/panels/kit/1/kit.js', headers: { ...auth(ownerToken), 'if-none-match': String(script.headers.etag) } });
+    expect(cached.statusCode).toBe(304);
+    expect((await call('GET', '/api/v1/panels/kit/9/kit.js')).statusCode).toBe(404);
+    expect((await call('GET', '/api/v1/panels/kit/1/guide.md')).statusCode).toBe(404);
+    expect((await call('DELETE', '/api/v1/panels/home/evening')).statusCode).toBe(204);
+    const feed = (await call('GET', '/api/v1/activity')).json() as Array<{ kind: string; message: string }>;
+    expect(feed.filter((row) => row.kind === 'home.panel').map((row) => row.message)).toEqual([
+      'Georgy removed a panel from the home.',
+      'Georgy installed the panel “Evening” for the home.',
+    ]);
   });
 
   /**

@@ -11,7 +11,7 @@
   "scripts": {
     "dev": "tsx watch --env-file-if-exists=.env src/index.ts",
     "start": "node dist/index.js",
-    "build": "tsc && mkdir -p dist/db && cp -r src/db/migrations dist/db/",
+    "build": "tsc && mkdir -p dist/db dist/panels && cp -r src/db/migrations dist/db/ && cp -r src/panels/kit dist/panels/",
     "typecheck": "tsc --noEmit && npm run typecheck:test",
     "typecheck:test": "tsc -p tsconfig.test.json",
     "test": "vitest run",

@@ -17,6 +17,7 @@ import type {
   CommissioningUpdate,
 } from '../core/bus.js';
 import { deviceWire, deviceWireView } from './dto.js';
+import { HOME_PLACE } from '../panels/store.js';
 import type { HubStatusReader } from '../core/hub-status.js';
 import { apiKeyState, type ApiKeyRecord } from '../core/api-keys.js';
 import type { PermissionKey } from '../core/access.js';
@@ -401,6 +402,18 @@ export function attachWebSocket(
    * heavy opt-in streams, not after.
    */
   const onPortraits = live((deviceId: string) => send({ type: 'portraits', deviceId }));
+  /**
+   * The home's own panels moved — the whole short list, `structure`'s reason:
+   * everybody is looking at the same dashboard. Members' sockets alone, as the
+   * routes are: a key has nothing to draw a panel in.
+   */
+  const onHomePanels = live(() => {
+    if (key === null) send({ type: 'homePanels', panels: deps.panels?.list(HOME_PLACE) ?? [] });
+  });
+  /** A panel remembered something, so the same panel open on another phone says it too. */
+  const onPanelData = live((place: string, panelId: string, data: unknown) => {
+    if (key === null) send({ type: 'panelData', place, panelId, data });
+  });
   /** A room's pictures moved — the `portraits` frame's reason, for a room. */
   const onRoomPictures = live((roomId: string) => send({ type: 'roomPictures', roomId }));
   /**
@@ -534,6 +547,8 @@ export function attachWebSocket(
   deps.events.on('portraitsChanged', onPortraits);
   // A device's panels are part of its wire, so the device goes out again.
   deps.events.on('panelsChanged', onUpserted);
+  deps.events.on('homePanelsChanged', onHomePanels);
+  deps.events.on('panelData', onPanelData);
   deps.events.on('roomPicturesChanged', onRoomPictures);
   deps.events.on('photosChanged', onPhotos);
   deps.events.on('activity', onActivity);
@@ -889,6 +904,8 @@ export function attachWebSocket(
     deps.events.off('stateChanged', onState);
     deps.events.off('deviceUpserted', onUpserted);
     deps.events.off('panelsChanged', onUpserted);
+    deps.events.off('homePanelsChanged', onHomePanels);
+    deps.events.off('panelData', onPanelData);
     deps.events.off('deviceRemoved', onRemoved);
     deps.events.off('commandFailed', onCommandFailed);
     deps.events.off('structureChanged', onStructure);

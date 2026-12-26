@@ -988,18 +988,12 @@ export const automationChatMessages = sqliteTable(
 );
 
 /**
- * Panels — the cards a device's page shows in the apps, of every kind, uploaded
- * through `PUT /devices/:id/panels/:panelId` (`src/panels/`).
+ * Where the first hubs with panels kept them, one row each and no history.
  *
- * **One table for every kind**, keyed by the device and the panel's id, so a
- * device never holds two panels with one id whatever kind each is; `kind` says
- * how the apps draw it (`web` only, today). **The bytes are files, the record
- * is a row**, `device_portraits`' rule: a `web` panel's files live under
- * `<data>/panels/<device>/<panel>/` and this row carries the manifest that
- * serving resolves paths against — a request is answered from the manifest,
- * never by asking the filesystem what is there. One row per panel, so a
- * re-upload replaces it; a device's panels go with the device (the row by
- * cascade, the directory by the store).
+ * **Read once and emptied**: `PanelService.load` carries what it finds here into
+ * `panels` below, with its files, and deletes the row. It stays in the schema
+ * because a migration only ever adds — a hub that rolls back meets the table it
+ * knows, if an empty one.
  */
 export const devicePanels = sqliteTable(
   'device_panels',
@@ -1008,24 +1002,98 @@ export const devicePanels = sqliteTable(
       .notNull()
       .references(() => devices.id, { onDelete: 'cascade' }),
     panelId: text('panel_id').notNull(),
-    /** How the apps draw it — `web` today, an open word to every reader. */
     kind: text('kind').notNull(),
     title: text('title').notNull(),
-    /** Over every file's path and digest — an identical re-upload writes nothing. */
     sha256: text('sha256').notNull(),
     bytes: integer('bytes').notNull(),
-    /** The height the apps give it on the page, in points. */
     height: integer('height').notNull(),
-    /** `[{path, bytes, sha256, type}]` — what the panel is made of. */
     manifest: text('manifest', { mode: 'json' }).notNull(),
     updatedAt: integer('updated_at', { mode: 'timestamp_ms' })
       .notNull()
       .$defaultFn(() => new Date()),
-    /** Who put it there, with their name for when the id points at somebody since removed. */
     memberId: text('member_id'),
     memberName: text('member_name'),
   },
   (table) => [primaryKey({ columns: [table.deviceId, table.panelId] })],
+);
+
+/**
+ * Panels — the cards made for a device, for the home, or in a chat
+ * (`src/panels/`, `docs/panels.md`).
+ *
+ * **One table for every kind and every place**, keyed by where a panel stands
+ * and its id, so no place ever holds two panels with one id whatever kind each
+ * is. `place` is a device's id, `home` or `chat`, and `device_id` is the same
+ * thing again only where it is a device's, because it is the column a cascade
+ * can hang on: a device's panels go with the device.
+ *
+ * The row says which of the panel's versions is the one people see (`live`) and
+ * which, if any, is waiting for somebody's yes (`draft`). A panel that has only
+ * ever been a draft has no `live`, and no page shows it.
+ */
+export const panels = sqliteTable(
+  'panels',
+  {
+    id: uuidPk(),
+    place: text('place').notNull(),
+    deviceId: text('device_id').references(() => devices.id, { onDelete: 'cascade' }),
+    panelId: text('panel_id').notNull(),
+    live: integer('live'),
+    draft: integer('draft'),
+    /** A few kilobytes the panel keeps for the whole home: a target, a count, a choice. */
+    memory: text('memory', { mode: 'json' }),
+    createdAt: createdAt(),
+    updatedAt: createdAt('updated_at'),
+  },
+  (table) => [uniqueIndex('panels_place_panel').on(table.place, table.panelId)],
+);
+
+/**
+ * Every version of a panel the hub still has: what it was made of, by whom, and
+ * what they said they changed.
+ *
+ * **The bytes are files, the record is a row**, `device_portraits`' rule. The
+ * files are kept once each under the digest of what is in them
+ * (`<data>/panels/blobs/<sha256>`), so ten versions that differ by a line cost
+ * a line, and going back to one is a row and no copying. Serving finds a path
+ * in `manifest` and then reads the blob it names, never the filesystem's idea
+ * of a path.
+ *
+ * `kit` is the design kit it was written for, null for a page that uses none —
+ * which is how the panels of an older one are found when there is a newer.
+ */
+export const panelVersions = sqliteTable(
+  'panel_versions',
+  {
+    panel: text('panel')
+      .notNull()
+      .references(() => panels.id, { onDelete: 'cascade' }),
+    n: integer('n').notNull(),
+    /** How the apps draw it — `web` today, an open word to every reader. */
+    kind: text('kind').notNull(),
+    title: text('title').notNull(),
+    height: integer('height').notNull(),
+    /** Over every file's path and digest — an identical upload writes nothing. */
+    sha256: text('sha256').notNull(),
+    bytes: integer('bytes').notNull(),
+    /** `[{path, bytes, sha256, type}]` */
+    manifest: text('manifest', { mode: 'json' }).notNull(),
+    kit: integer('kit'),
+    /** The devices and scenes a panel for the home may reach: `{devices, scenes}`. */
+    uses: text('uses', { mode: 'json' }),
+    /** Its faces for the Home Screen (`panels/glance.ts`). */
+    glance: text('glance', { mode: 'json' }),
+    /** What changed, in the words of whoever changed it. */
+    note: text('note'),
+    /** `studio`, `chat`, `app`, `hub` — an open word, for "Made in a chat". */
+    madeBy: text('made_by').notNull(),
+    model: text('model'),
+    memberId: text('member_id'),
+    /** Their name, for when the id points at somebody since removed. */
+    memberName: text('member_name'),
+    at: createdAt('at'),
+  },
+  (table) => [primaryKey({ columns: [table.panel, table.n] })],
 );
 
 /**

@@ -1,0 +1,10 @@
+<gh-tank signal="custom.litres" label="Rainwater" id="tank" critical="..80"></gh-tank>
+<gh-meter signal="custom.soil" label="Soil" tone="clay" warning="..25" ends="Dry,Wet"></gh-meter>
+<gh-stepper signal="custom.minutes" label="Watering" detail="Each time it runs"></gh-stepper>
+<gh-button set="custom.pump:true" icon="droplet">Water now</gh-button>
+<script>
+  // About 55 litres go in an evening.
+  gh.watch('custom.litres', ({ value }) => {
+    if (value !== undefined) document.getElementById('tank').setAttribute('sub', `About ${Math.max(Math.round(value / 55), 0)} days`);
+  });
+</script>

@@ -587,6 +587,22 @@ describe.skipIf(!handle)('roles and permissions', () => {
         { kind: 'web', title: 'Panel', files: [{ path: 'index.html', dataBase64: Buffer.from('<p>hi</p>').toString('base64') }] },
       ],
       ['DELETE', `/api/v1/devices/${deviceId}/panels/panel`, 'device.edit', undefined],
+      // Going back, showing a draft and keeping what a chat showed change the
+      // same page for the same people, and the home's own panels are the house's.
+      ['POST', `/api/v1/devices/${deviceId}/panels/panel/restore`, 'device.edit', { version: 1 }],
+      ['POST', `/api/v1/devices/${deviceId}/panels/panel/publish`, 'device.edit', undefined],
+      ['DELETE', `/api/v1/devices/${deviceId}/panels/panel/draft`, 'device.edit', undefined],
+      [
+        'PUT',
+        '/api/v1/panels/home/panel',
+        'device.edit',
+        { kind: 'web', title: 'Panel', files: [{ path: 'index.html', dataBase64: Buffer.from('<p>hi</p>').toString('base64') }] },
+      ],
+      ['DELETE', '/api/v1/panels/home/panel', 'device.edit', undefined],
+      ['POST', '/api/v1/panels/home/panel/restore', 'device.edit', { version: 1 }],
+      ['POST', '/api/v1/panels/home/panel/publish', 'device.edit', undefined],
+      ['DELETE', '/api/v1/panels/home/panel/draft', 'device.edit', undefined],
+      ['POST', '/api/v1/panels/chat/panel/keep', 'device.edit', { place: 'home' }],
       // A camera shows people, and Guest starts without it. The guard runs
       // before the handler, so a device with no camera still proves it.
       ['GET', `/api/v1/cameras/${deviceId}/1/live/snapshot`, 'camera.view', undefined],
@@ -601,6 +617,11 @@ describe.skipIf(!handle)('roles and permissions', () => {
       // And what is kept is the floor to read — the house, as any member
       // reads it — while your own chat photos are yours to switch.
       ['GET', '/api/v1/photos', '', undefined],
+      // What the panels are, and the kit they are drawn with, is the floor.
+      ['GET', '/api/v1/panels', '', undefined],
+      ['GET', '/api/v1/panels/glances', '', undefined],
+      ['GET', '/api/v1/panels/kit/1/kit.css', '', undefined],
+      ['POST', '/api/v1/panels/check', '', { place: 'home', html: '<p>x</p>' }],
       ['PUT', '/api/v1/photos/mine', '', { chat: false } as object],
     ];
     for (const [method, url, permission, payload] of cases) {

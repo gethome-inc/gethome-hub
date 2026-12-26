@@ -1,0 +1,16 @@
+<gh-gauge signal="co2" min="400" max="2000" good="..900" warning="900..1400" critical="1400.."></gh-gauge>
+<gh-text id="advice"></gh-text>
+<gh-grid cols="3">
+  <gh-tile><gh-stat signal="pm25"></gh-stat></gh-tile>
+  <gh-tile><gh-stat signal="temperature" label="Inside"></gh-stat></gh-tile>
+  <gh-tile><gh-stat signal="humidity"></gh-stat></gh-tile>
+</gh-grid>
+<script>
+  const advice = document.getElementById('advice');
+  gh.watch('co2', ({ value }) => {
+    advice.innerHTML = value === undefined ? 'Waiting for the first reading.'
+      : value < 900 ? 'The air is <b>fresh</b>.'
+      : value < 1400 ? 'A little stuffy. <b>Open a window</b> for ten minutes.'
+      : 'Stuffy. <b>Open a window now</b> and leave it for a while.';
+  });
+</script>

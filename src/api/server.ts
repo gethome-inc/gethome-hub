@@ -166,7 +166,9 @@ import {
   UNAUTHORIZED_CLOSE_CODE,
   type MemberSession,
 } from './ws.js';
-import { PanelError, PanelService } from '../panels/store.js';
+import { homeContext } from '../panels/home.js';
+import { PanelService } from '../panels/store.js';
+import { registerPanelRoutes } from './panel-routes.js';
 import { CameraError, CameraProxy, cameraStatus } from '../cameras/proxy.js';
 
 export interface ApiDeps {
@@ -383,8 +385,6 @@ interface CommissionJob {
  * way to hand a Raspberry Pi ten megabytes of anything.
  */
 const PHOTO_BODY_LIMIT = 12 * 1024 * 1024;
-/** A `web` panel's 512 KB, base64'd, with room for the JSON around it. */
-const PANEL_BODY_LIMIT = 1024 * 1024;
 
 /**
  * One photo at the ceiling as a JSON encoder writes it: its base64, plus room
@@ -811,6 +811,9 @@ export async function buildServer(deps: ApiDeps): Promise<FastifyInstance> {
    * `src/index.ts` passes the real ones, loaded and shut down with the hub.
    */
   const panels = deps.panels ?? new PanelService(deps.db, deps.events, deps.dataDir, deps.log);
+  /** What a panel is read against: the devices, what each can say and do, and the scenes. */
+  const panelContext = homeContext(panels.kits.current, deps.registry, deps.automations);
+  panels.readsHomeWith(panelContext);
   const cameras = deps.cameras ?? new CameraProxy({ log: deps.log });
   /** What the socket reads: the same services the routes use, never a second copy. */
   const socketDeps: ApiDeps = { ...deps, panels, cameras };
@@ -2255,126 +2258,14 @@ export async function buildServer(deps: ApiDeps): Promise<FastifyInstance> {
 
   // ── Panels ───────────────────────────────────────────────────────────────
 
-  /**
-   * Install a panel on a device's page, or replace the one with that id,
-   * whatever kind either is — one collection, so a device never has two
-   * panels under one id.
-   *
-   * `device.edit`, because a panel changes what everybody in the house sees on
-   * that device's page — the same reason a rename needs it. JSON with the files
-   * as base64 rather than an archive, as portraits take a photo: no archive
-   * library on a 512 MB board, and every byte is checked as it is decoded.
-   * An upload identical to what is stored writes nothing and records nothing.
-   *
-   * `kind` is required and checked by the store rather than by zod, so a kind
-   * this hub doesn't keep is its own refusal (`unsupported_panel_kind`) — a
-   * client that skipped `GET /hub`'s `panels.kinds` learns this hub is older
-   * than the panel, rather than that its request was malformed.
-   *
-   * **The member's, never an API key's** — a panel is code every phone in the
-   * house runs, which is more than `device.edit` hands a key elsewhere (a
-   * name, a room, a portrait). Closed is the default a key's route table
-   * gives an undecided write, and the reversible one: opening it later is
-   * additive, closing it after it shipped is not.
-   */
-  app.put(
-    '/api/v1/devices/:id/panels/:panelId',
-    { ...memberOnlyNeeds('device.edit'), bodyLimit: PANEL_BODY_LIMIT },
-    async (request, reply) => {
-      const { id, panelId } = z.object({ id: z.uuid(), panelId: z.string().max(40) }).parse(request.params);
-      const device = deps.registry.getDevice(id);
-      if (!device) return reply.code(404).send({ error: 'not_found' });
-      const body = z
-        .object({
-          kind: z.string().min(1).max(40),
-          title: z.string().min(1).max(60),
-          height: z.number().int().min(60).max(800).optional(),
-          files: z
-            .array(z.object({ path: z.string().min(1).max(120), dataBase64: z.string().max(PANEL_BODY_LIMIT) }).strict())
-            .min(1)
-            .max(64),
-        })
-        .strict()
-        .parse(request.body);
-      try {
-        const member = request.member!;
-        const who = actor(request);
-        const { changed, panel } = await panels.put(
-          id,
-          panelId,
-          { kind: body.kind, title: body.title, files: body.files, ...(body.height !== undefined ? { height: body.height } : {}) },
-          { id: member.id, name: member.name },
-        );
-        if (changed) {
-          await deps.activity.record({
-            kind: 'device.panel',
-            message: `${who.name} installed the panel “${panel.title}” on ${device.name}.`,
-            memberId: who.memberId,
-            deviceId: id,
-            data: { deviceName: device.name, panelId, title: panel.title, ...who.data },
-          });
-        }
-        return { panel, changed };
-      } catch (error) {
-        if (error instanceof PanelError) {
-          const status =
-            error.code === 'invalid_panel' || error.code === 'unsupported_panel_kind'
-              ? 400
-              : error.code === 'storage_low'
-                ? 507
-                : 409;
-          return reply.code(status).send({ error: error.code, message: error.message });
-        }
-        throw error;
-      }
-    },
-  );
-
-  app.delete('/api/v1/devices/:id/panels/:panelId', memberOnlyNeeds('device.edit'), async (request, reply) => {
-    const { id, panelId } = z.object({ id: z.uuid(), panelId: z.string().max(40) }).parse(request.params);
-    const device = deps.registry.getDevice(id);
-    if (!device || !(await panels.remove(id, panelId))) return reply.code(404).send({ error: 'not_found' });
-    const who = actor(request);
-    await deps.activity.record({
-      kind: 'device.panel',
-      message: `${who.name} removed a panel from ${device.name}.`,
-      memberId: who.memberId,
-      deviceId: id,
-      data: { deviceName: device.name, panelId, removed: true, ...who.data },
-    });
-    return reply.code(204).send();
-  });
-
-  /**
-   * One file of a panel, for the apps' panel host to load.
-   *
-   * The floor, as reading the device is. The path is looked up in the stored
-   * manifest — never on disk — and every answer says what it is and that it
-   * may not be sniffed into anything else; the CSP is for anything that opens
-   * one of these outside an app, where it must not reach the network either.
-   * Under `files/` rather than straight under the panel, so the panel's own
-   * path stays free for whatever a later kind needs beside its files.
-   */
-  // For the apps' panel host, which holds a member's token; a key has nothing
-  // to run a panel in.
-  app.get('/api/v1/devices/:id/panels/:panelId/files/*', memberOnly, async (request, reply) => {
-    const params = z
-      .object({ id: z.uuid(), panelId: z.string().max(40), '*': z.string().max(200) })
-      .parse(request.params);
-    const found = await panels.file(params.id, params.panelId, params['*']);
-    if (!found) return reply.code(404).send({ error: 'not_found' });
-    const etag = `"${found.file.sha256}"`;
-    if (request.headers['if-none-match'] === etag) return reply.code(304).send();
-    return reply
-      .header('content-type', found.file.type)
-      .header('x-content-type-options', 'nosniff')
-      .header('cache-control', 'no-cache')
-      .header('etag', etag)
-      .header(
-        'content-security-policy',
-        "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'",
-      )
-      .send(found.data);
+  registerPanelRoutes(app, {
+    panels,
+    activity: deps.activity,
+    getDevice: (deviceId) => deps.registry.getDevice(deviceId),
+    context: panelContext,
+    actor,
+    memberOnly,
+    memberOnlyNeeds,
   });
 
   // ── Cameras ──────────────────────────────────────────────────────────────

@@ -1,0 +1,22 @@
+<gh-head icon="zap" label="Right now" heading="Power" signal="power" id="head"></gh-head>
+<gh-chart signal="power" label="" range="24h" ranges="6h,24h,7d" tone="warm"></gh-chart>
+<gh-tile inset>
+  <gh-row>
+    <gh-stat size="s" label="At its most" id="most"></gh-stat>
+    <gh-stat size="s" label="When" id="when"></gh-stat>
+    <gh-stat size="s" signal="energy" label="In all"></gh-stat>
+  </gh-row>
+</gh-tile>
+<script>
+  gh.history('power', '24h').then((points) => {
+    if (!points.length) return;
+    const top = points.reduce((best, next) => (next.high > best.high ? next : best));
+    document.getElementById('most').value = gh.format('power', top.high);
+    document.getElementById('when').value = gh.time(top.t);
+  });
+  gh.watch('power', ({ value }) => {
+    const head = document.getElementById('head');
+    head.setAttribute('label', value === undefined ? 'Not heard from' : value < 5 ? 'Idle' : value < 200 ? 'Low' : 'Working');
+    head.setAttribute('tone', value > 200 ? 'warm' : 'good');
+  });
+</script>

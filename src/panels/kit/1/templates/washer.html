@@ -1,0 +1,15 @@
+<gh-head label="Washing machine" heading="—" signal="custom.left" id="head"></gh-head>
+<gh-steps signal="custom.stage" part="custom.progress" across label="" tone="good" stages="fill:Filling,wash:Washing,rinse:Rinsing,spin:Spinning"></gh-steps>
+<gh-tile inset>
+  <gh-item icon="shirt" label="Ready" id="ready"></gh-item>
+</gh-tile>
+<script>
+  const words = { fill: 'Filling', wash: 'Washing', rinse: 'Rinsing', spin: 'Spinning', done: 'Finished' };
+  gh.watch(['custom.stage', 'custom.left'], (stage, left) => {
+    const running = Boolean(stage.value) && stage.value !== 'done';
+    document.getElementById('head').setAttribute('heading', words[stage.value] || 'Not running');
+    const ready = document.getElementById('ready');
+    ready.setAttribute('label', running ? 'Ready about' : 'Nothing in it');
+    ready.value = running && left.value ? gh.time(Date.now() + left.value * 60000) : '';
+  });
+</script>

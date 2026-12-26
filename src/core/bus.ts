@@ -55,6 +55,14 @@ export interface HubEvents {
    * `deviceUpserted` frame, because the panels are part of the device's wire.
    */
   panelsChanged: [deviceId: string];
+  /** The home's own panels changed, which is the same news for a list every member reads (`homePanels`). */
+  homePanelsChanged: [];
+  /**
+   * What a panel remembers changed — `gethome.save` on somebody's phone — so
+   * the same panel open on another one says the same thing. `place` is a
+   * device's id, `home` or `chat`.
+   */
+  panelData: [place: string, panelId: string, data: unknown];
   /**
    * A room's pictures changed (`room-pictures/store.ts`) — one drawn, its
    * night landed, its markers moved, or one removed. Carries the room and

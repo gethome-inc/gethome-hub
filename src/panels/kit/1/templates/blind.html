@@ -1,0 +1,50 @@
+<!-- A drawing of the panel's own: the blind is dragged where it hangs. -->
+<style>
+  .window {
+    position: relative; height: 210px; border-radius: 22px; overflow: hidden; touch-action: none; cursor: grab;
+    background: linear-gradient(#8ec5ff, #d9ecff 62%, #f3f8ff);
+  }
+  .window::before, .window::after { content: ""; position: absolute; border-radius: 50%; }
+  .window::before { width: 46px; height: 46px; right: 42px; top: 118px; background: #fff3cf; box-shadow: 0 0 44px 12px #fff0c2; }
+  .window::after { left: -12%; bottom: -84px; width: 124%; height: 128px; background: #b9d8b0; }
+  .cloth {
+    position: absolute; inset: 0 0 auto; height: 100%; will-change: transform; z-index: 1;
+    background: repeating-linear-gradient(var(--gh-tile) 0 15px, color-mix(in srgb, var(--gh-tile) 88%, #000) 15px 17px);
+    transition: transform .7s cubic-bezier(.22, 1, .36, 1);
+  }
+  .cloth::after { content: ""; position: absolute; left: 50%; bottom: 9px; width: 44px; height: 5px; margin-left: -22px; border-radius: 3px; background: var(--gh-text); opacity: .26; }
+  .window.held { cursor: grabbing; }
+  .window.held .cloth { transition: none; }
+</style>
+<div class="window" id="window" role="slider" aria-label="Blind"><div class="cloth" id="cloth"></div></div>
+<gh-row align="center">
+  <gh-stat signal="position" id="open"></gh-stat>
+  <gh-row fit gap="s" keep>
+    <gh-button quiet size="s" set="position:100">Open</gh-button>
+    <gh-button quiet size="s" set="position:0">Close</gh-button>
+  </gh-row>
+</gh-row>
+<script>
+  const pane = document.getElementById('window'), cloth = document.getElementById('cloth'), open = document.getElementById('open');
+  let held = null, now = 100;
+  const hang = (percent) => { cloth.style.transform = `translateY(${-percent}%)`; };
+  gh.watch('position', ({ value }) => { if (value === undefined || held !== null) return; now = value; open.value = undefined; hang(value); });
+  pane.addEventListener('pointerdown', (event) => { held = { y: event.clientY, from: now, to: now }; pane.setPointerCapture(event.pointerId); pane.classList.add('held'); });
+  pane.addEventListener('pointermove', (event) => {
+    if (!held) return;
+    held.to = Math.max(0, Math.min(100, held.from - ((event.clientY - held.y) / pane.clientHeight) * 100));
+    hang(held.to);
+    open.value = Math.round(held.to);
+  });
+  const drop = () => {
+    if (!held) return;
+    const to = Math.round(held.to / 5) * 5;
+    held = null; now = to;
+    pane.classList.remove('held');
+    hang(to); open.value = to;
+    gh.haptic('tap');
+    gh.set('position', to);
+  };
+  pane.addEventListener('pointerup', drop);
+  pane.addEventListener('pointercancel', drop);
+</script>

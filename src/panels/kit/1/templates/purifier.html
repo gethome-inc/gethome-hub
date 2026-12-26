@@ -1,0 +1,7 @@
+<gh-switch signal="on" label="Purifier" icon="wind" tone="fresh"></gh-switch>
+<gh-row align="center">
+  <gh-stat signal="pm25" size="xl" label="PM2.5 in the room" good="..12" warning="12..35" critical="35.."></gh-stat>
+  <gh-ring signal="custom.filter" label="Filter" good="20.." warning="8..20" critical="..8"></gh-ring>
+</gh-row>
+<gh-choice signal="fanMode" options="5:Auto,1:Low,2:Medium,3:High"></gh-choice>
+<gh-chart signal="pm25" label="" range="24h" size="s" tone="fresh"></gh-chart>

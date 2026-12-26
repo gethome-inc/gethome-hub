@@ -1,0 +1,13 @@
+<gh-flow label="Power now" unit="kW" device="meter">
+  <gh-node home signal="power" label="Home"></gh-node>
+  <gh-node signal="custom.sun" label="Roof" icon="sun" tone="warm"></gh-node>
+  <gh-node signal="custom.store" label="Battery" icon="battery" tone="good"></gh-node>
+  <gh-node signal="custom.grid" label="Grid" icon="utility-pole" tone="violet"></gh-node>
+</gh-flow>
+<gh-divider></gh-divider>
+<gh-rank share unit="kWh">
+  <gh-bar label="Heat pump" value="41.6" tone="warm"></gh-bar>
+  <gh-bar label="Car" value="18.2" tone="fresh"></gh-bar>
+  <gh-bar label="Kitchen" value="9.4" tone="violet"></gh-bar>
+  <gh-bar label="Lights" value="3.1" tone="sun"></gh-bar>
+</gh-rank>

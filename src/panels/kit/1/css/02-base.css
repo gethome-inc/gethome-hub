@@ -1,0 +1,381 @@
+/*
+ * The page a panel is, its type, and how its parts stand beside each other.
+ *
+ * A panel's width is the one thing it adapts to, and it is asked of the panel
+ * rather than of the screen: the same panel stands in half a phone, across a
+ * phone, in a chat, on an iPad and in gethome studio. Three widths matter —
+ * under 230 (`compact`), up to 520 (`regular`), and past it (`wide`).
+ */
+@layer gh-kit {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
+  body {
+    margin: 0;
+    background: transparent;
+    color: var(--gh-text);
+    font-family: var(--gh-font);
+    font-size: 15px;
+    line-height: 1.4;
+    font-weight: 400;
+    font-synthesis: none;
+    -webkit-font-smoothing: antialiased;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-touch-callout: none;
+    overflow: hidden;
+  }
+
+  /* The root of a panel: what the kit measures, and what a panel's own
+     container queries are asked of. It stands on the whole card, and keeps
+     what is written in it off the card's edges (`--gh-pad`, none in the first
+     apps, whose card has a margin of its own); an `inset` tile and a panel's
+     own drawing may go out to them. */
+  gh-panel {
+    --gh-inset: max(calc(var(--gh-pad, 0px) - 8px), 0px);
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    padding: var(--gh-pad, 0px);
+    container: panel / inline-size;
+  }
+
+  /* Nothing of a panel is shown half made: until its elements have drawn
+     themselves there is only their bare words. */
+  gh-panel:not([data-ready]) {
+    visibility: hidden;
+  }
+
+  [hidden] {
+    display: none !important;
+  }
+  /* A face for the Home Screen, which the phone draws and never the page. */
+  gh-glance { display: none; }
+
+  button {
+    font: inherit;
+    color: inherit;
+    background: none;
+    border: 0;
+    padding: 0;
+    margin: 0;
+    text-align: inherit;
+    touch-action: manipulation;
+  }
+  button:disabled {
+    cursor: default;
+  }
+  :focus {
+    outline: none;
+  }
+  :focus-visible {
+    outline: 2px solid var(--gh-accent);
+    outline-offset: 2px;
+  }
+
+  /* What a tone means, said once: every element draws in `--tone`. `tone` is
+     what the panel asked for, and `data-tone` what the kit worked out from the
+     value (`warning="800.."`), which wins. */
+  :root,
+  [tone="accent"]:not([data-tone]),
+  [data-tone="accent"] {
+    --tone: var(--gh-accent);
+    --tone-soft: var(--gh-accent-soft);
+    --tone-text: var(--gh-accent-text);
+  }
+  [tone="good"]:not([data-tone]),
+  [data-tone="good"] {
+    --tone: var(--gh-good);
+    --tone-soft: var(--gh-good-soft);
+    --tone-text: var(--gh-good-text);
+  }
+  [tone="warning"]:not([data-tone]),
+  [data-tone="warning"] {
+    --tone: var(--gh-warning);
+    --tone-soft: var(--gh-warning-soft);
+    --tone-text: var(--gh-warning-text);
+  }
+  [tone="critical"]:not([data-tone]),
+  [data-tone="critical"] {
+    --tone: var(--gh-critical);
+    --tone-soft: var(--gh-critical-soft);
+    --tone-text: var(--gh-critical-text);
+  }
+  [tone="quiet"]:not([data-tone]),
+  [data-tone="quiet"] {
+    --tone: var(--gh-text-tertiary);
+    --tone-soft: var(--gh-control);
+    --tone-text: var(--gh-text-secondary);
+  }
+  [tone="ink"]:not([data-tone]),
+  [data-tone="ink"] {
+    --tone: var(--gh-text);
+    --tone-soft: var(--gh-control);
+    --tone-text: var(--gh-text);
+  }
+  :is([tone="warm"]:not([data-tone]), [data-tone="warm"]) { --tone: var(--gh-warm); }
+  :is([tone="sun"]:not([data-tone]), [data-tone="sun"]) { --tone: var(--gh-sun); }
+  :is([tone="sky"]:not([data-tone]), [data-tone="sky"]) { --tone: var(--gh-sky); }
+  :is([tone="fresh"]:not([data-tone]), [data-tone="fresh"]) { --tone: var(--gh-fresh); }
+  :is([tone="violet"]:not([data-tone]), [data-tone="violet"]) { --tone: var(--gh-violet); }
+  :is([tone="indigo"]:not([data-tone]), [data-tone="indigo"]) { --tone: var(--gh-indigo); }
+  :is([tone="clay"]:not([data-tone]), [data-tone="clay"]) { --tone: var(--gh-clay); }
+  :is([tone="slate"]:not([data-tone]), [data-tone="slate"]) { --tone: var(--gh-slate); }
+  [data-tone]:is([data-tone="warm"], [data-tone="sun"], [data-tone="sky"], [data-tone="fresh"], [data-tone="violet"], [data-tone="indigo"], [data-tone="clay"], [data-tone="slate"]),
+  [tone]:not([data-tone]):is([tone="warm"], [tone="sun"], [tone="sky"], [tone="fresh"], [tone="violet"], [tone="indigo"], [tone="clay"], [tone="slate"]) {
+    --tone-soft: color-mix(in srgb, var(--tone) 12%, transparent);
+    --tone-text: color-mix(in srgb, var(--tone) 74%, var(--gh-text));
+  }
+
+  /* ── Type ─────────────────────────────────────────────────────────────── */
+
+  .gh-label {
+    font-size: 14px;
+    line-height: 19px;
+    font-weight: 500;
+    color: var(--gh-text-secondary);
+  }
+  .gh-caption {
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 500;
+    color: var(--gh-text-tertiary);
+  }
+  .gh-cut {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
+
+  /* A number is what a panel is opened for: bold, tight, and its unit small and
+     grey beside it on the same line. */
+  .gh-num {
+    display: inline-flex;
+    align-items: baseline;
+    max-width: 100%;
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    line-height: 1.08;
+    white-space: nowrap;
+  }
+  .gh-num[data-size="s"] { font-size: 16px; letter-spacing: -0.01em; line-height: 1.25; }
+  .gh-num[data-size="m"] { font-size: 24px; }
+  .gh-num[data-size="l"] { font-size: 36px; }
+  .gh-num[data-size="xl"] { font-size: 56px; letter-spacing: -0.04em; }
+  .gh-unit {
+    font-size: max(0.5em, 13px);
+    font-weight: 500;
+    letter-spacing: 0;
+    color: var(--gh-text-secondary);
+    margin-inline-start: 0.2em;
+  }
+  .gh-num[data-size="s"] .gh-unit { font-size: 0.82em; }
+  .gh-num[data-size="xl"] .gh-unit:not([data-tight], [data-before]) { font-size: 19px; }
+  /* A degree sign or a per cent belongs to its number and stands against it. */
+  .gh-unit[data-tight] {
+    margin-inline-start: 0.04em;
+    font-size: 0.6em;
+  }
+  .gh-num[data-size="s"] .gh-unit[data-tight] {
+    font-size: 1em;
+    font-weight: inherit;
+    color: inherit;
+  }
+  .gh-unit[data-tight="degree"] { font-size: 1em; font-weight: 500; line-height: inherit; }
+  .gh-unit[data-before] { order: -1; margin-inline: 0 0.04em; font-size: 1em; font-weight: inherit; color: inherit; }
+  .gh-unknown {
+    color: var(--gh-text-tertiary);
+  }
+
+  /* One digit giving way to the next, on its own small drum. */
+  .gh-roll {
+    display: inline-flex;
+  }
+  .gh-roll > span {
+    display: inline-block;
+    position: relative;
+    white-space: pre;
+  }
+  .gh-roll > span > i {
+    font-style: normal;
+    display: inline-block;
+    will-change: transform, opacity;
+  }
+  .gh-roll > span > i[data-old] {
+    position: absolute;
+    inset-inline-start: 0;
+    top: 0;
+  }
+
+  .gh-icon {
+    display: inline-block;
+    flex: none;
+    width: 1em;
+    height: 1em;
+    font-size: 18px;
+    vertical-align: middle;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  /* A mark in a bubble is a shape, not a line drawing — where it is one that
+     can be filled at all (`SOLID`). */
+  .gh-icon[data-solid] { fill: currentColor; stroke-width: 1.5; }
+  gh-icon {
+    display: inline-flex;
+    color: inherit;
+  }
+
+  /* A mark in its own soft light: what a thing is, before a word is read. */
+  .gh-bubble {
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--tone) 12%, transparent);
+    color: var(--tone);
+    transition: background-color 0.3s, color 0.3s;
+  }
+
+  /* A few words in a small grey pill, beside or under a number. */
+  .gh-note {
+    display: inline-flex;
+    align-items: center;
+    max-width: 100%;
+    height: 22px;
+    padding: 0 8px;
+    border-radius: 11px;
+    background: var(--gh-tile);
+    color: var(--gh-text-secondary);
+    font-size: 12px;
+    font-weight: 500;
+  }
+
+  /* ── Standing beside each other ───────────────────────────────────────── */
+
+  gh-row {
+    display: flex;
+    align-items: stretch;
+    gap: var(--gh-gap);
+    /* `align` is an attribute browsers have a meaning for on any element, and
+       it is about text: here it is about what stands beside what. */
+    text-align: start;
+  }
+  gh-row > * {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  gh-row[align="center"] { align-items: center; }
+  gh-row[align="top"] { align-items: flex-start; }
+  gh-row[align="bottom"] { align-items: flex-end; }
+  gh-row[fit] > * { flex: 0 1 auto; }
+  gh-row > gh-row[fit] { flex: 0 0 auto; }
+  gh-row[spread] { justify-content: space-between; }
+  gh-row[spread] > * { flex: 0 1 auto; }
+
+  gh-grid {
+    display: grid;
+    grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  gh-stack {
+    display: flex;
+    flex-direction: column;
+    gap: var(--gh-gap);
+    min-width: 0;
+  }
+  gh-stack[gap="s"], gh-row[gap="s"], gh-grid[gap="s"] { gap: 6px; }
+  gh-stack[gap="l"], gh-row[gap="l"], gh-grid[gap="l"] { gap: 20px; }
+
+  /* A small surface inside the card: what groups a few things that belong
+     together. One level of it — never a tile in a tile. */
+  gh-tile {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+    padding: 14px 15px;
+    border-radius: var(--gh-radius);
+    background: var(--gh-tile);
+  }
+  /* The foot of a card: out to its edges, its corners drawn round the same
+     centre as the card's. */
+  gh-tile[inset] {
+    margin-inline: calc(-1 * var(--gh-inset));
+    border-radius: calc(var(--gh-card-radius, 30px) - 8px);
+  }
+  gh-panel > gh-tile[inset]:last-of-type { margin-bottom: calc(-1 * var(--gh-inset)); }
+  gh-panel > gh-tile[inset]:first-child { margin-top: calc(-1 * var(--gh-inset)); }
+  /* Three across a phone is a hundred points each: the words need them. */
+  gh-grid:is([cols="3"], [cols="4"]) > gh-tile { padding: 12px 12px 13px; border-radius: 18px; }
+
+  gh-section {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+  }
+  .gh-section-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  gh-divider {
+    display: block;
+    height: 1px;
+    background: var(--gh-separator);
+  }
+
+  /* In half a phone everything stands on top of everything else. */
+  @container panel (max-width: 229px) {
+    gh-row:not([keep]) {
+      flex-direction: column;
+      align-items: stretch;
+    }
+    gh-grid:not([keep]) {
+      grid-template-columns: repeat(1, minmax(0, 1fr));
+    }
+    gh-tile {
+      padding: 12px 14px;
+    }
+    gh-row > gh-row[fit] { flex-direction: row; }
+    gh-row > gh-row[fit] > * { flex: 1 1 0; }
+    .gh-num[data-size="xl"] { font-size: 44px; }
+    .gh-num[data-size="l"] { font-size: 30px; }
+  }
+  /* And where there is room, a grid takes it. */
+  @container panel (min-width: 520px) {
+    gh-grid[wide] {
+      grid-template-columns: repeat(var(--wide-cols, 4), minmax(0, 1fr));
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      transition-delay: 0ms !important;
+    }
+  }
+}

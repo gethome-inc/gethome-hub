@@ -1,0 +1,19 @@
+<gh-text size="l">The room was <b><gh-v signal="temperature" of="min" range="12h"></gh-v></b> at its coolest, about <gh-v signal="temperature" of="min-time" range="12h"></gh-v>.</gh-text>
+<gh-chart signal="co2" label="" range="12h" goal="1000" mark="max"></gh-chart>
+<gh-text id="night-air"></gh-text>
+<gh-tile inset>
+  <gh-row>
+    <gh-stat signal="humidity" size="s"></gh-stat>
+    <gh-stat signal="temperature" size="s" label="Now"></gh-stat>
+    <gh-stat signal="battery" size="s"></gh-stat>
+  </gh-row>
+</gh-tile>
+<script>
+  const line = document.getElementById('night-air');
+  gh.history('co2', '12h').then((points) => {
+    const most = Math.max(...points.map((point) => point.high), 0);
+    line.innerHTML = !most ? 'No CO₂ was recorded last night.'
+      : most > 1000 ? 'CO₂ went past 1,000. <b>Leave the door open</b> tonight.'
+      : 'CO₂ stayed under 1,000 all night.';
+  });
+</script>

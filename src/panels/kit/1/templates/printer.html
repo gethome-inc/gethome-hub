@@ -1,0 +1,20 @@
+<gh-row align="center">
+  <gh-ring signal="custom.progress" tone="violet"></gh-ring>
+  <gh-stack gap="s">
+    <gh-stat signal="custom.left" label="left" size="l"></gh-stat>
+    <gh-chip dot live tone="violet"><span id="layer"></span></gh-chip>
+  </gh-stack>
+</gh-row>
+<gh-tile inset>
+  <gh-row>
+    <gh-stat size="s" signal="custom.nozzle"></gh-stat>
+    <gh-stat size="s" signal="custom.bed"></gh-stat>
+    <gh-stat size="s" label="Done at" id="done"></gh-stat>
+  </gh-row>
+</gh-tile>
+<script>
+  gh.watch(['custom.left', 'custom.layer'], (left, layer) => {
+    document.querySelector('gh-chip').setAttribute('label', layer.value ? `Layer ${layer.value}` : 'Printing');
+    if (left.value) document.getElementById('done').value = gh.time(Date.now() + left.value * 60000);
+  });
+</script>

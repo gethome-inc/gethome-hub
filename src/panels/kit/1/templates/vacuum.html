@@ -1,0 +1,22 @@
+<gh-row align="center" keep>
+  <gh-portrait></gh-portrait>
+  <gh-head heading="—" label="Robot vacuum" id="head"></gh-head>
+</gh-row>
+<gh-row>
+  <gh-tile><gh-stat signal="custom.area" label="Cleaned"></gh-stat></gh-tile>
+  <gh-tile><gh-stat signal="battery" critical="..15"></gh-stat></gh-tile>
+</gh-row>
+<gh-row gap="s">
+  <gh-button icon="pause" set="on:toggle" id="go">Pause</gh-button>
+  <gh-button quiet icon="house" set="on:false">Go home</gh-button>
+</gh-row>
+<style>gh-portrait { flex: 0 0 auto !important; }</style>
+<script>
+  const words = { clean: 'Cleaning', dock: 'Going home', charge: 'Charging', idle: 'Resting' };
+  gh.watch(['custom.stage', 'on'], (stage, on) => {
+    document.getElementById('head').setAttribute('heading', words[stage.value] || (on.value ? 'Cleaning' : 'Resting'));
+    const go = document.getElementById('go');
+    go.setAttribute('label', on.value ? 'Pause' : 'Clean');
+    go.setAttribute('icon', on.value ? 'pause' : 'play');
+  });
+</script>

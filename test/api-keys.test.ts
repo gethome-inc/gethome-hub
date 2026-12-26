@@ -378,9 +378,28 @@ describe.skipIf(!handle)('API keys', () => {
     // `device.edit` hands a key anywhere else — so installing or removing one
     // is the member's, and its files are for the apps' panel host, which
     // holds a member's token.
-    'PUT /api/v1/devices/:id/panels/:panelId': 'deny',
-    'DELETE /api/v1/devices/:id/panels/:panelId': 'deny',
-    'GET /api/v1/devices/:id/panels/:panelId/files/*': 'deny',
+    // Reading one too: what a panel shows is a page to run, and a key has
+    // nothing to run a page in.
+    ...Object.fromEntries(
+      ['/api/v1/devices/:id/panels', '/api/v1/panels/:place'].flatMap((base) =>
+        [
+          `PUT ${base}/:panelId`,
+          `GET ${base}/:panelId`,
+          `DELETE ${base}/:panelId`,
+          `POST ${base}/:panelId/publish`,
+          `DELETE ${base}/:panelId/draft`,
+          `POST ${base}/:panelId/restore`,
+          `PUT ${base}/:panelId/data`,
+          `GET ${base}/:panelId/files/*`,
+          `GET ${base}/:panelId/versions/:version/files/*`,
+        ].map((route) => [route, 'deny']),
+      ),
+    ),
+    'GET /api/v1/panels': 'deny',
+    'GET /api/v1/panels/glances': 'deny',
+    'POST /api/v1/panels/check': 'deny',
+    'POST /api/v1/panels/chat/:panelId/keep': 'deny',
+    'GET /api/v1/panels/kit/:version/:file': 'deny',
     // A camera shows people, so `camera.view` is a key's only when it was
     // given it on purpose. A still is a fresh request under the key's rate
     // limit; a live stream is held by the proxy to one a key at a time, and
