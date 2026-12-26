@@ -351,6 +351,9 @@ describe.skipIf(!handle)('API keys', () => {
   const EXPECTED: Record<string, string> = {
     'GET /api/v1/hub': 'public',
     'POST /api/v1/hub/proof': 'public',
+    // No credential, and no use from anywhere but the hub's own machine: it
+    // asks for a proof only root there can leave (`test/owner-code.test.ts`).
+    'POST /api/v1/hub/owner-code': 'public',
     'POST /api/v1/pair': 'public',
     'GET /api/v1/home': 'read',
     'PATCH /api/v1/home': 'permission home.rename',
@@ -523,7 +526,7 @@ describe.skipIf(!handle)('API keys', () => {
       expect(heads).toHaveLength(gets.length - 1);
     });
 
-    it('resolves a credential before every handler but the public three and the stream', () => {
+    it('resolves a credential before every handler but the public four and the stream', () => {
       const open = app.apiKeyPolicies
         .filter((row) => !row.authenticated)
         .map((row) => `${row.method} ${row.url}`)
@@ -533,6 +536,7 @@ describe.skipIf(!handle)('API keys', () => {
           'GET /api/v1/hub',
           'HEAD /api/v1/hub',
           'POST /api/v1/hub/proof',
+          'POST /api/v1/hub/owner-code',
           'POST /api/v1/pair',
           // It authenticates inside the handler, because a preHandler refusing
           // an upgrade reaches the client as 1006 rather than the 4001 contract.

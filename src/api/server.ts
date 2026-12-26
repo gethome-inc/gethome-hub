@@ -109,6 +109,7 @@ import {
   type WifiChangeResult,
 } from '../core/wifi-networks.js';
 import { ownIPv4Addresses, proofAddress, proveIdentity } from '../core/hub-proof.js';
+import { isFromThisMachine, takeOwnerProof } from '../core/owner-proof.js';
 import type { HubWifiView } from '../core/device-network.js';
 import type { MqttObserver } from '../core/mqtt-observer.js';
 import { hostFromRequest, mqttAccess, type MqttBrokerConfig } from '../core/mqtt-access.js';
@@ -550,8 +551,9 @@ function apiKeyWire(
 /**
  * The hub's local API: REST under /api/v1 plus a WebSocket event stream.
  * Auth is a bearer token — a member's, issued by the pairing claim flow, or one
- * of a member's API keys (`core/api-keys.ts`). `GET /hub`, `POST /pair` and
- * `POST /hub/proof` are the only unauthenticated routes.
+ * of a member's API keys (`core/api-keys.ts`). `GET /hub`, `POST /pair`,
+ * `POST /hub/proof` and `POST /hub/owner-code` are the only unauthenticated
+ * routes, and the last answers nobody but this machine.
  */
 export async function buildServer(deps: ApiDeps): Promise<FastifyInstance> {
   // pino v10 instance vs fastify's bundled pino types — structurally identical.
@@ -910,7 +912,7 @@ export async function buildServer(deps: ApiDeps): Promise<FastifyInstance> {
    *
    * `onRequest` rather than a per-route `preHandler`, and that placement is
    * the point: it lands before the body is read, before every route including
-   * the three unauthenticated ones, and before the WebSocket upgrade — and
+   * the four unauthenticated ones, and before the WebSocket upgrade — and
    * `GET /hub` is exactly what a rebinding page is after, so exempting the
    * public route would be exempting the target.
    *
@@ -1042,7 +1044,12 @@ export async function buildServer(deps: ApiDeps): Promise<FastifyInstance> {
     // succeeds and answers with an ordinary **invite**. Claiming that would
     // add exactly the duplicate person this exists to prevent, which is the
     // one refusal that must not be discovered afterwards.
-    pairing: { signInCodes: true },
+    //
+    // `ownerCodes` says that `gethome-hubctl owner-code` works here, for an
+    // owner nobody is left to let back in. An app that signs in to the hub's
+    // machine reads it to know that before it asks for a password; without it
+    // the hub has to be updated first, which the same sign-in can do.
+    pairing: { signInCodes: true, ownerCodes: true },
     // Additive, and presence is the capability: a hub carrying this block
     // says **whether each rule is working** (`status` on every automation, and
     // the `automationStatus` frame on the `automations` stream) and **which
@@ -3407,6 +3414,88 @@ export async function buildServer(deps: ApiDeps): Promise<FastifyInstance> {
       memberId: null,
       memberName: null,
     });
+  });
+
+  /**
+   * A code for an owner, made on the hub's own machine — how a home nobody can
+   * sign in to is got back into (`gethome-hubctl owner-code`).
+   *
+   * Everything that lets an owner in needs an owner to ask for it, so a home
+   * with one owner and one lost device had `gethome-hubctl uninstall` and
+   * nothing else. `core/owner-proof.ts` has the argument for why holding root
+   * on this machine is enough, and how it is proved.
+   *
+   * **One refusal, before anything else in the body is looked at.** From
+   * anywhere but this machine, with no proof, with a wrong one and with one
+   * that has gone stale, the answer is the same `403 not_on_this_machine`: the
+   * route tells a neighbour on the network nothing, and the person at the
+   * keyboard is told what to do by the script rather than by this.
+   *
+   * With the proof alone it lists the owners, so that somebody can come back
+   * as the person they were; with `memberId` it makes that owner a sign-in
+   * code, and with `newOwner` an owner invite. They are the codes there have
+   * always been — eight digits, fifteen minutes, once, through `/pair` — so
+   * every app that was ever shipped can use one. Only owners: anybody else is
+   * let in by an owner who is back.
+   *
+   * Every code is a line in the activity log, with no member on it because
+   * none asked, and it is written before the code is answered: this is the one
+   * way in that no member of the home granted, so the home is told.
+   */
+  app.post('/api/v1/hub/owner-code', open, async (request, reply) => {
+    const presented = (request.body as { proof?: unknown } | null | undefined)?.proof;
+    if (!isFromThisMachine(request.ip) || !takeOwnerProof(deps.dataDir, presented)) {
+      return reply.code(403).send({ error: 'not_on_this_machine' });
+    }
+    const body = z
+      .object({ memberId: z.uuid().optional(), newOwner: z.literal(true).optional() })
+      .parse(request.body);
+    if (!deps.pairing.claimed) return reply.code(409).send({ error: 'not_claimed' });
+    if (body.memberId !== undefined && body.newOwner) {
+      return reply.code(400).send({ error: 'invalid_target' });
+    }
+
+    if (body.memberId !== undefined) {
+      const code = deps.access.isOwner(body.memberId)
+        ? await deps.pairing.createSignInCode(null, body.memberId)
+        : null;
+      if (!code) return reply.code(404).send({ error: 'unknown_member' });
+      await deps.activity.record({
+        kind: 'member.owner-code',
+        message: `A sign-in code for ${code.memberName} was made on the hub's own machine.`,
+        data: { subjectName: code.memberName },
+      });
+      return reply.code(201).send({
+        code: code.code,
+        expiresAt: code.expiresAt,
+        roleId: null,
+        roleName: null,
+        memberId: code.memberId,
+        memberName: code.memberName,
+      });
+    }
+
+    if (body.newOwner) {
+      // Named, never left to the default: an invite for no role is a Member's.
+      const role = deps.access.roleByKeyName(OWNER_ROLE_KEY);
+      if (!role) throw new Error('this home has no owner role');
+      const invite = await deps.pairing.createInvite(null, role.id);
+      await deps.activity.record({
+        kind: 'member.owner-code',
+        message: "An invite for a new owner was made on the hub's own machine.",
+        data: { roleName: role.name },
+      });
+      return reply.code(201).send({
+        code: invite.code,
+        expiresAt: invite.expiresAt,
+        roleId: invite.roleId,
+        roleName: role.name,
+        memberId: null,
+        memberName: null,
+      });
+    }
+
+    return { owners: await deps.pairing.owners() };
   });
 
   /**

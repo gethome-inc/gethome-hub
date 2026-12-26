@@ -468,6 +468,11 @@ there, because those reach the routes as well. `docs/api.md` and
   minutes — because a hub can commit a claim and lose the response, and without
   it the retry is told the code is wrong. Both halves are load-bearing; neither
   replaces the typed code for a hub Studio has no key on.
+- **`gethome-hubctl owner-code` is `claim`'s argument for a hub that has an
+  owner**, and its markers (`@@OWNERS:@@`, `@@OWNER_CODE:@@`), flags and exit
+  codes are a contract the same way: Studio drives it over SSH. The proof it
+  leaves is `<data>/owner-proof` (`owner-proof.ts`); the root `CLAUDE.md` has
+  the rules, because the route is where they are kept.
 - **One hub, one home, one name — and `HUB_NAME` only seeds it.** There used to
   be two names: `GET /hub` answered `HUB_NAME` from `/etc/gethome/hub.env`,
   which the installer writes once and nobody ever edits, while `GET /home`

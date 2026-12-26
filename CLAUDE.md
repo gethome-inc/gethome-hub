@@ -466,7 +466,7 @@ ignored files without a word, a hub's `data/` included.
   `STATE_FLUSH_MS` debounce, the MQTT observer, the activity log, reading
   history, the permit-join window, a radio that is off versus missing, the
   memory-pressure watch and a suspended radio, per-member favorites,
-  `offlineExpected`, the pairing-code and `gethome-hubctl claim` contracts, and
+  `offlineExpected`, the pairing-code and `gethome-hubctl claim`/`owner-code` contracts, and
   the home's one name. One of its rules binds code outside that directory, so
   it stays here: the history table **is `WITHOUT ROWID`**, which drizzle cannot
   express — the migration is hand-finished and `db:generate` must never be
@@ -619,12 +619,31 @@ ignored files without a word, a hub's `data/` included.
   raw foreign key would turn an ordinary removal into a 500, and a code left to
   expire is fifteen minutes in which somebody just removed could let themselves
   back in.
+- **The way in that no member grants is the hub's own machine, and it is asked
+  for, proved and written down.** Every code that lets an owner in needs an
+  owner, so a home whose one owner lost their one device had `gethome-hubctl
+  uninstall` and nothing else. `gethome-hubctl owner-code` asks the running hub
+  (`POST /hub/owner-code`) for an owner's sign-in code or an owner invite —
+  the codes there have always been, through `/pair`, so no shipped app has to
+  learn anything. `docs/api.md` is canonical. Four rules. **The route answers
+  one question first, with one refusal**: loopback *and* the 32 bytes in
+  `<data>/owner-proof`, under a minute old and used once
+  (`src/core/owner-proof.ts`). Neither is enough alone — a proxy on the same
+  machine makes every request a loopback one — and a body that would be a `400`
+  must not say so to somebody who has not proved anything. **The script never
+  writes to the database**: a second process on a 512 MB board is memory it does
+  not have, and a change made behind the running hub is one nobody is told of.
+  **Owners only**: a Member is let in by an owner who is back, and a route that
+  minted any role would be a second `POST /invites` with no caller to ask about.
+  **It is always a line in the log** (`member.owner-code`), with no `memberId`,
+  written before the code is answered.
 - **The hub is a LAN service, and the one attack that reaches past a bearer
-  token is rebinding.** Every route but `GET /hub`, `POST /pair` and
-  `POST /hub/proof` is behind a token, and no browser can attach one
-  cross-origin: there are no cookies here, so a hostile page has no ambient
-  authority to borrow, and asking for an
-  `Authorization` header triggers a preflight this API answers with a 404.
+  token is rebinding.** Every route but `GET /hub`, `POST /pair`, `POST
+  /hub/proof` and `POST /hub/owner-code` (which answers only this machine) is
+  behind a token, and no browser can attach one cross-origin: there are no
+  cookies here, so a hostile page has no ambient authority to borrow, and asking
+  for an `Authorization` header triggers a preflight this API answers with a
+  404.
   **That is why no CORS plugin is registered — the absence is the policy**, and
   adding one would be handing back exactly what it withholds. DNS rebinding
   walks past all of it by changing what the browser *thinks* the origin is: a
@@ -647,7 +666,7 @@ ignored files without a word, a hub's `data/` included.
   because whoever meets it is almost always somebody who reached their own hub
   by a name nobody anticipated. It hangs off `onRequest` rather than a
   per-route `preHandler`, which is the placement doing the work: before the
-  body, before the three unauthenticated routes — `GET /hub` is exactly what a
+  body, before the four unauthenticated routes — `GET /hub` is exactly what a
   rebound page reads, so exempting the public route would be exempting the
   target — and before the WebSocket upgrade, where a socket authorizes once and
   then streams the home. `EXTRA_ALLOWED_HOSTS` **adds** rather than replaces,
