@@ -405,6 +405,7 @@ function kept(put: PanelPut, where: string, html: string, context: PanelToolCont
       problems: errors,
       words: inWords(html, 280),
       ...(name !== null ? { deviceName: name } : {}),
+      ...(put.panel.uses !== undefined ? { uses: put.panel.uses } : {}),
       note,
     },
   };

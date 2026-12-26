@@ -276,8 +276,10 @@ describe('the panels agent', () => {
     expect(JSON.stringify(requests[0]!.tools)).toContain('- panels: Makes and changes panels');
     const rows = await assistant.transcript(sessionId);
     expect(rows.map((row) => row.role)).toEqual(['user', 'panel', 'agent']);
-    expect(rows[1]!.data).toMatchObject({ place: CHAT_PLACE, panelId: 'last-night', version: 1 });
-    expect(drafts.at(-1)).toMatchObject({ surface: 'assistant', place: CHAT_PLACE, version: 1 });
+    // With the devices it names, which is what an app hands its page.
+    const card = { place: CHAT_PLACE, panelId: 'last-night', version: 1, uses: { devices: [deviceId], scenes: [] } };
+    expect(rows[1]!.data).toMatchObject(card);
+    expect(drafts.at(-1)).toMatchObject({ surface: 'assistant', ...card });
     // A card is on nobody's page.
     expect(panels.list(deviceId)).toEqual([]);
   });

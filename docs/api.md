@@ -2682,9 +2682,10 @@ has no face for, or a question from an agent it has no page for. A word this hub
 has never met is let through and does nothing.
 
 **A `panel` row** is a card: `data: {place, panelId, version, title, height,
-problems, deviceName?, note?}`, to be loaded from `GET …/versions/:version/files/`
+problems, uses?, deviceName?, note?}`, to be loaded from `GET …/versions/:version/files/`
 — an answer pinned to the version it was given with, however the panel changes
-afterwards. `text` is the same panel said in words, for whatever draws none. It is
+afterwards. `uses` is the devices and scenes that version names, which is what its
+page is handed, and absent for a device's own. `text` is the same panel said in words, for whatever draws none. It is
 written **before** the words of its round, the order it happened in, and whatever
 ended the round: a question, a stop, a vendor that failed. What the panels agent
 makes is a draft, and the row does not say whether anybody has taken it up since:
@@ -2699,7 +2700,7 @@ the member whose conversation it is and nobody else:
 
 ```
 {"type":"panelDraft","panelDraft":{surface,sessionId,callId,at,place?,panelId?,title?,html}}         being written
-{"type":"panelDraft","panelDraft":{surface,sessionId,callId,at,place,panelId,version,title,height,problems}}   kept: load it
+{"type":"panelDraft","panelDraft":{surface,sessionId,callId,at,place,panelId,version,title,height,problems,uses?}}   kept: load it
 {"type":"panelDraft","panelDraft":{surface,sessionId,callId,at,dropped:true}}                        nothing was kept
 ```
 

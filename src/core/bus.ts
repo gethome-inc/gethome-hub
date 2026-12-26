@@ -260,6 +260,8 @@ export interface PanelDraftEvent {
   height?: number;
   /** How many things in it will not work as written. */
   problems?: number;
+  /** What the kept version reads and works, for one that is not a device's own. */
+  uses?: { devices: string[]; scenes: string[] };
   /** Nothing was kept of it. */
   dropped?: true;
 }

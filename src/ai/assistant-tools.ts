@@ -440,6 +440,7 @@ export async function runAssistantTool(
             height: put.panel.height,
             problems: errors.length,
             words: inWords(card.html, 280),
+            ...(put.panel.uses !== undefined ? { uses: put.panel.uses } : {}),
           },
         };
       }

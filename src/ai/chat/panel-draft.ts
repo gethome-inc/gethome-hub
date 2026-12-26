@@ -1,4 +1,5 @@
 import type { PanelDraftEvent } from '../../core/bus.js';
+import type { PanelUses } from '../../panels/store.js';
 import type { ChatWriting } from './agent-loop.js';
 
 /**
@@ -110,6 +111,8 @@ export interface KeptPanel {
   height: number;
   /** How many things in it will not work as written. */
   problems: number;
+  /** What it reads and works, for one that is not a device's own: what an app hands its page. */
+  uses?: PanelUses;
   /** What it says, in words: the row's own text, for whatever cannot draw one. */
   words: string;
   /** The device it is for, by name; absent for the home's own, and in a chat. */
@@ -155,8 +158,8 @@ export class PanelDrafts {
   /** The call is over: what it kept, or that it kept nothing. */
   finished(callId: string, kept: KeptPanel | null): void {
     if (kept === null) return this.say({ callId, dropped: true });
-    const { place, panelId, version, title, height, problems } = kept;
-    this.say({ callId, place, panelId, version, title, height, problems });
+    const { place, panelId, version, title, height, problems, uses } = kept;
+    this.say({ callId, place, panelId, version, title, height, problems, ...(uses !== undefined ? { uses } : {}) });
   }
 
   private say(draft: Draft): void {
