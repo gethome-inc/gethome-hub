@@ -78,7 +78,7 @@ export interface PanelSummary {
   versions: number;
   /** The design kit it was written for; absent for a page that uses none. */
   kit?: number;
-  /** A newer version is waiting for a yes. */
+  /** A version waiting for a yes. The same as `version` where nothing else of it is on any page yet. */
   draft?: number;
   /** It has a face for the Home Screen. */
   glance?: true;
@@ -418,6 +418,23 @@ export class PanelService {
     return data ? { markup: data.toString('utf8'), title: wanted.title, version: wanted.n, kit: wanted.kit } : null;
   }
 
+  /**
+   * Whatever a panel is made of beside its page — a picture, a script — ready to
+   * go back into `put`. For whoever writes the page again and knows of nothing
+   * else: a new version is all its files, so one left out would be one lost.
+   */
+  async otherFiles(place: string, panelId: string): Promise<PanelUpload['files']> {
+    const panel = this.find(place, panelId);
+    const version = panel && versionOf(panel, panel.draft ?? panel.live);
+    const files: PanelUpload['files'] = [];
+    for (const file of version?.files ?? []) {
+      if (file.path === 'index.html') continue;
+      const data = await this.blob(file.sha256);
+      if (data) files.push({ path: file.path, dataBase64: data.toString('base64') });
+    }
+    return files;
+  }
+
   /** Every panel that has a face for the Home Screen, with it. */
   glances(): Array<{ place: string; id: string; title: string; version: number; sha256: string; uses?: PanelUses; glance: PanelGlance }> {
     return [...this.index.values()].flat().flatMap((panel) => {
@@ -465,9 +482,29 @@ export class PanelService {
    * either is. Returns whether anything changed: an upload identical to what is
    * shown writes nothing, so a tool that installs on every run costs the card
    * nothing, and says so.
+   *
+   * `null` for the id makes a new one, named after its title by whoever is free
+   * (`freeId`) — chosen here, in the store's own turn, so two made at once
+   * never land on each other.
    */
-  put(place: string, panelId: string, upload: PanelUpload, author: PanelAuthor | null): Promise<PanelPut> {
-    return this.serially(() => this.write(place, panelId, upload, author));
+  put(place: string, panelId: string | null, upload: PanelUpload, author: PanelAuthor | null): Promise<PanelPut> {
+    return this.serially(() => this.write(place, panelId ?? this.freeId(place, upload.title), upload, author));
+  }
+
+  /** An id out of a title that nothing in the place has yet: "Bedroom air" is `bedroom-air`, then `bedroom-air-2`. */
+  freeId(place: string, title: string): string {
+    const word =
+      title
+        .normalize('NFKD')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 34)
+        .replace(/-+$/, '') || 'panel';
+    for (let count = 1; ; count += 1) {
+      const id = count === 1 ? word : `${word}-${String(count)}`;
+      if (!this.find(place, id)) return id;
+    }
   }
 
   /** Shows the draft — or an earlier version — to everybody. */
@@ -972,7 +1009,7 @@ function summary(panel: StoredPanel, version: StoredVersion): PanelSummary {
     version: version.n,
     versions: panel.versions.length,
     ...(version.kit !== null ? { kit: version.kit } : {}),
-    ...(panel.draft !== null && panel.draft !== version.n ? { draft: panel.draft } : {}),
+    ...(panel.draft !== null ? { draft: panel.draft } : {}),
     ...(version.glance ? { glance: true as const } : {}),
     ...(version.uses ? { uses: version.uses } : {}),
   };

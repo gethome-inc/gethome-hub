@@ -172,7 +172,11 @@ export function createAnthropicTransport(options: ChatTransportOptions): ChatTra
     name: tool.name,
     description: tool.description,
     input_schema: tool.schema() as Anthropic.Beta.BetaTool['input_schema'],
+    // Without it the API holds each argument back until the whole of it is
+    // written, so a panel would arrive in one piece at the end of the wait.
+    ...(tool.streams === true ? { eager_input_streaming: true } : {}),
   }));
+  const watched = new Set(tools.filter((tool) => tool.streams === true).map((tool) => tool.name));
   const usage = new RunUsage(modelId);
   const messages: Anthropic.Beta.BetaMessageParam[] = [];
 
@@ -289,6 +293,26 @@ export function createAnthropicTransport(options: ChatTransportOptions): ChatTra
             thought += delta.length;
             context?.onThinking?.(delta);
           });
+          // The arguments of a call somebody is watching be written. Only
+          // where there is one, so a conversation with no such tool listens to
+          // exactly what it always did.
+          if (watched.size > 0 && context?.onWriting !== undefined) {
+            const onWriting = context.onWriting;
+            const open = new Map<number, { callId: string; tool: string; input: string }>();
+            stream.on('streamEvent', (event) => {
+              if (event.type === 'content_block_start') {
+                const block = event.content_block;
+                if (block.type === 'tool_use' && watched.has(block.name)) {
+                  open.set(event.index, { callId: block.id, tool: block.name, input: '' });
+                }
+              } else if (event.type === 'content_block_delta' && event.delta.type === 'input_json_delta') {
+                const call = open.get(event.index);
+                if (call === undefined) return;
+                call.input += event.delta.partial_json;
+                onWriting({ ...call });
+              }
+            });
+          }
           return stream.finalMessage();
         }, log);
       } catch (error) {

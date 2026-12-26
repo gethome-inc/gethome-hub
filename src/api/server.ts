@@ -59,6 +59,7 @@ import {
   type AutomationChat,
 } from '../ai/automation-chat.js';
 import type { AssistantChat } from '../ai/assistant-chat.js';
+import { PanelChat } from '../ai/panel-chat.js';
 import {
   base64Bytes,
   CHAT_CAPABILITY,
@@ -167,7 +168,7 @@ import {
   type MemberSession,
 } from './ws.js';
 import { homeContext } from '../panels/home.js';
-import { PanelService } from '../panels/store.js';
+import { HOME_PLACE, PanelService } from '../panels/store.js';
 import { registerPanelRoutes } from './panel-routes.js';
 import { CameraError, CameraProxy, cameraStatus } from '../cameras/proxy.js';
 
@@ -341,6 +342,8 @@ export interface ApiDeps {
    * needs rather than a missing route it cannot tell from an old hub.
    */
   assistantChat: AssistantChat;
+  /** The agent that makes panels. Made here, over the same panels, when a suite didn't pass one. */
+  panelChat?: PanelChat;
 }
 
 /**
@@ -815,8 +818,22 @@ export async function buildServer(deps: ApiDeps): Promise<FastifyInstance> {
   const panelContext = homeContext(panels.kits.current, deps.registry, deps.automations);
   panels.readsHomeWith(panelContext);
   const cameras = deps.cameras ?? new CameraProxy({ log: deps.log });
+  const panelChat =
+    deps.panelChat ??
+    new PanelChat({
+      db: deps.db,
+      settings: deps.settings,
+      events: deps.events,
+      runs: deps.aiRuns,
+      log: deps.log,
+      panels,
+      registry: deps.registry,
+      engine: deps.automations,
+      history: deps.history,
+      activity: deps.activity,
+    });
   /** What the socket reads: the same services the routes use, never a second copy. */
-  const socketDeps: ApiDeps = { ...deps, panels, cameras };
+  const socketDeps: ApiDeps = { ...deps, panels, cameras, panelChat };
   /** Whether the hub has begun to close. */
   let closing = false;
   // `preClose`, never `onClose`: closing waits for every answer still being
@@ -1020,8 +1037,9 @@ export async function buildServer(deps: ApiDeps): Promise<FastifyInstance> {
     // `kinds` names each kind it takes, with that kind's own bounds — a client
     // offers a kind of panel only where it is named, so a kind a later hub
     // adds never reaches one that would refuse it. An app that doesn't find
-    // the block offers no panel to install.
-    panels: panels.describe(),
+    // the block offers no panel to install. `agent` is that this hub makes
+    // them itself, in conversation (`/panels/agent/chat`).
+    panels: { ...panels.describe(), agent: true },
     // Additive, and presence is the capability, the portraits' way: a hub
     // carrying this block draws pictures of rooms (`/room-pictures`).
     roomPictures: roomPictures.describe(),
@@ -3673,6 +3691,8 @@ export async function buildServer(deps: ApiDeps): Promise<FastifyInstance> {
       // differently on them. Its own block for the reason the assistant's is
       // its own, and it replaces this agent having quietly read the mapper's.
       automations: forAgent(ai.automations),
+      // And what makes the home's panels. Present on a hub that has the agent.
+      panels: forAgent(ai.panels),
       portraits: deps.portraits.describe(),
     };
   };
@@ -3733,6 +3753,8 @@ export async function buildServer(deps: ApiDeps): Promise<FastifyInstance> {
     assistantModel: z.string().min(1).max(120).nullable().optional(),
     /** Which model writes the home's rules. Unvalidated for the reason above. */
     automationsModel: z.string().min(1).max(120).nullable().optional(),
+    /** Which model makes the home's panels. */
+    panelsModel: z.string().min(1).max(120).nullable().optional(),
     /**
      * How hard each agent works on a typed round nobody chose an effort for.
      *
@@ -3745,6 +3767,7 @@ export async function buildServer(deps: ApiDeps): Promise<FastifyInstance> {
      */
     assistantEffort: z.enum(CHAT_EFFORTS).nullable().optional(),
     automationsEffort: z.enum(CHAT_EFFORTS).nullable().optional(),
+    panelsEffort: z.enum(CHAT_EFFORTS).nullable().optional(),
     anthropicApiKey: apiKeyField('anthropic'),
     openaiApiKey: apiKeyField('openai'),
     mappingProvider: z.enum(AI_PROVIDERS).optional(),
@@ -3823,6 +3846,8 @@ export async function buildServer(deps: ApiDeps): Promise<FastifyInstance> {
     if (body.automationsModel !== undefined) {
       await deps.settings.setAutomationsModel(body.automationsModel);
     }
+    if (body.panelsModel !== undefined) await deps.settings.setPanelsModel(body.panelsModel);
+    if (body.panelsEffort !== undefined) await deps.settings.setAgentEffort('panels', body.panelsEffort);
     if (body.assistantModel !== undefined) {
       await deps.settings.setAssistantModel(body.assistantModel);
     }
@@ -5411,6 +5436,12 @@ export async function buildServer(deps: ApiDeps): Promise<FastifyInstance> {
      * hub strips it and keeps nothing, which is what the app said would happen.
      */
     keepPhotos: z.boolean().optional(),
+    /**
+     * What this app draws in a conversation besides words (`CHAT_DRAWS`). A
+     * word this hub has never met is a newer app's and is let through: it only
+     * ever switches something on, and there is nothing here for it to switch.
+     */
+    draws: z.array(z.string().max(40)).max(16).optional(),
   };
 
   /**
@@ -5440,6 +5471,7 @@ export async function buildServer(deps: ApiDeps): Promise<FastifyInstance> {
     effort?: (typeof CHAT_EFFORTS)[number] | undefined;
     attachments?: z.infer<typeof chatImageSchema>[] | undefined;
     keepPhotos?: boolean | undefined;
+    draws?: string[] | undefined;
   }): ChatTurnRequest | undefined => {
     const images = (body.attachments ?? []).map((image) => ({
       mediaType: image.mediaType,
@@ -5448,7 +5480,8 @@ export async function buildServer(deps: ApiDeps): Promise<FastifyInstance> {
       ...(image.width !== undefined ? { width: image.width } : {}),
       ...(image.height !== undefined ? { height: image.height } : {}),
     }));
-    if (body.model === undefined && body.effort === undefined && images.length === 0) {
+    const draws = body.draws ?? [];
+    if (body.model === undefined && body.effort === undefined && images.length === 0 && draws.length === 0) {
       return undefined;
     }
     return {
@@ -5456,6 +5489,7 @@ export async function buildServer(deps: ApiDeps): Promise<FastifyInstance> {
       ...(body.effort !== undefined ? { effort: body.effort } : {}),
       ...(images.length > 0 ? { images } : {}),
       ...(images.length > 0 && body.keepPhotos === true ? { keepPhotos: true } : {}),
+      ...(draws.length > 0 ? { draws } : {}),
     };
   };
 
@@ -5810,6 +5844,114 @@ export async function buildServer(deps: ApiDeps): Promise<FastifyInstance> {
     };
   });
 
+  // ── The panels agent ──────────────────────────────────────────────────────
+
+  /**
+   * The conversation in which a panel gets made: the automations agent's seven
+   * routes over again, and everything said there about each of them holds here
+   * — a message is acknowledged and never awaited, a forgotten conversation is
+   * reopened, a refusal is a code with a sentence.
+   *
+   * Two permissions, as there: `device.edit`, because it ends in a panel on a
+   * page the whole house sees, and `hub.ai` (`chatGuard`), because it spends
+   * the home's money. `place` and `panelId` say what it was opened about.
+   */
+  const panelAgent = '/api/v1/panels/agent';
+  app.post(`${panelAgent}/chat`, { ...memberOnlyNeeds('device.edit'), bodyLimit: CHAT_BODY_LIMIT }, async (request, reply) => {
+    if (await chatGuard(request, reply)) return reply;
+    const body = z
+      .object({
+        message: z.string().trim().max(2_000),
+        place: z.union([z.literal(HOME_PLACE), z.uuid()]).optional(),
+        panelId: z.string().max(40).optional(),
+        ...chatTurnFields,
+      })
+      .refine(saysSomething, saysSomethingIssue)
+      .parse(request.body);
+    const { place, panelId } = body;
+    const known =
+      place === undefined
+        ? panelId === undefined
+        : (place === HOME_PLACE || deps.registry.getDevice(place) !== undefined) &&
+          (panelId === undefined || panels.detail(place, panelId) !== null);
+    if (!known) return reply.code(404).send({ error: 'not_found' });
+    if (await modelRefusal(body.model, reply)) return reply;
+    const turn = turnOf(body);
+    try {
+      const started = await panelChat.start({
+        memberId: request.member!.id,
+        message: body.message,
+        ...(place !== undefined ? { place } : {}),
+        ...(panelId !== undefined ? { panelId } : {}),
+        ...(turn !== undefined ? { turn } : {}),
+      });
+      return reply.code(201).send(started);
+    } catch (error) {
+      return chatRefusal(error, reply);
+    }
+  });
+
+  app.post(`${panelAgent}/chat/:id/messages`, { ...memberOnlyNeeds('device.edit'), bodyLimit: CHAT_BODY_LIMIT }, async (request, reply) => {
+    if (await chatGuard(request, reply)) return reply;
+    const { id } = z.object({ id: z.uuid() }).parse(request.params);
+    const body = chatMessageSchema.parse(request.body);
+    if (await modelRefusal(body.model, reply)) return reply;
+    try {
+      const answered = await panelChat.reply(id, request.member!.id, body.message, turnOf(body));
+      return answered ?? reply.code(410).send({ error: 'conversation_ended' });
+    } catch (error) {
+      return chatRefusal(error, reply);
+    }
+  });
+
+  app.post(`${panelAgent}/chat/:id/stop`, memberOnlyNeeds('device.edit'), async (request, reply) => {
+    if (await chatGuard(request, reply)) return reply;
+    const { id } = z.object({ id: z.uuid() }).parse(request.params);
+    return stopAnswer(panelChat.stop(id, request.member!.id), reply);
+  });
+
+  app.post(`${panelAgent}/chat/:id/retry`, { ...memberOnlyNeeds('device.edit'), bodyLimit: CHAT_BODY_LIMIT }, async (request, reply) => {
+    if (await chatGuard(request, reply)) return reply;
+    const { id } = z.object({ id: z.uuid() }).parse(request.params);
+    const body = chatRetrySchema.parse(request.body);
+    if (await modelRefusal(body.model, reply)) return reply;
+    try {
+      const outcome = await panelChat.retry(id, request.member!.id, { ...turnOf(body), model: runsOn(body.model) });
+      return retryAnswer(id, outcome, reply);
+    } catch (error) {
+      return chatRefusal(error, reply);
+    }
+  });
+
+  app.get(`${panelAgent}/chats`, memberOnlyNeeds('device.edit'), async (request, reply) => {
+    if (await chatGuard(request, reply)) return reply;
+    return panelChat.list(request.member!.id);
+  });
+
+  app.get(`${panelAgent}/chat/:id`, memberOnlyNeeds('device.edit'), async (request, reply) => {
+    if (await chatGuard(request, reply)) return reply;
+    const { id } = z.object({ id: z.uuid() }).parse(request.params);
+    // Before the transcript — see the assistant's route.
+    const answering = panelChat.isAnswering(id);
+    const spend = await panelChat.spend(id);
+    const handedFrom = await panelChat.handedFrom(id);
+    return {
+      sessionId: id,
+      live: panelChat.isLive(id),
+      answering,
+      ...(spend !== undefined ? { spend } : {}),
+      ...(handedFrom !== undefined ? { handedFrom } : {}),
+      messages: await panelChat.transcript(id),
+    };
+  });
+
+  app.delete(`${panelAgent}/chat/:id`, memberOnlyNeeds('device.edit'), async (request, reply) => {
+    if (await chatGuard(request, reply)) return reply;
+    const { id } = z.object({ id: z.uuid() }).parse(request.params);
+    await panelChat.close(id);
+    return reply.code(204).send();
+  });
+
   // ── The assistant's voice ─────────────────────────────────────────────────
 
   /**
@@ -5857,7 +5999,7 @@ export async function buildServer(deps: ApiDeps): Promise<FastifyInstance> {
     // at all. Required, so a client that cannot do WebRTC is a `400` rather
     // than a session nothing can connect to.
     const asked = z
-      .object({ sessionId: z.uuid().optional(), sdp: z.string().min(1).max(64_000) })
+      .object({ sessionId: z.uuid().optional(), sdp: z.string().min(1).max(64_000), draws: chatTurnFields.draws })
       .parse(request.body ?? {});
     const ai = await deps.settings.getAiSettings();
     if (!ai.openai.hasKey) {
@@ -6001,7 +6143,7 @@ export async function buildServer(deps: ApiDeps): Promise<FastifyInstance> {
         host: deps.assistantChat,
         log: deps.log,
       });
-      deps.assistantChat.beginVoice(sessionId);
+      deps.assistantChat.beginVoice(sessionId, asked.draws);
     } else {
       deps.log.warn('voice: OpenAI opened a session without an id, so nothing can attach');
     }

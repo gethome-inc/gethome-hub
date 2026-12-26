@@ -3,6 +3,10 @@ import type { EndpointState, HubCommand } from '../schema/index.js';
 import { commandSchema } from '../schema/wire.js';
 import type { AutomationHomeView } from '../automations/targets.js';
 import { automationShape } from '../automations/summarize.js';
+import { inWords } from '../panels/check.js';
+import type { PanelKit } from '../panels/kit.js';
+import { CHAT_PLACE, type PanelPut } from '../panels/store.js';
+import { kitInBrief } from '../panels/words.js';
 import {
   askUserInput,
   runAutomationTool,
@@ -10,6 +14,8 @@ import {
   type AutomationToolDefinition,
   type AutomationToolResult,
 } from './automation-tools.js';
+import type { KeptPanel } from './chat/panel-draft.js';
+import { historyDigest, type HistoryReader } from './history-digest.js';
 
 /**
  * What the assistant can do, which is deliberately a short list.
@@ -53,6 +59,24 @@ export interface AssistantToolContext {
   delegate: (agent: string, brief: string, fresh?: boolean) => Promise<DelegateOutcome>;
   /** The agents that can be handed a job, for the tool's own description. */
   delegates: readonly { key: string; title: string; description: string }[];
+  /**
+   * Cards in the conversation, for an app that draws them (`CHAT_DRAWS`).
+   * Absent everywhere else, and then the tools and the prompt are what they
+   * were before there were any.
+   */
+  cards?: AssistantCards | undefined;
+}
+
+export interface AssistantCards {
+  kit: PanelKit;
+  history: HistoryReader;
+  /** Keep a card for this conversation: a new one, or a new version of one it showed. */
+  show: (panelId: string | null, card: { title: string; html: string; height?: number | undefined }) => Promise<PanelPut>;
+}
+
+export interface AssistantToolResult extends AutomationToolResult {
+  /** The card a call showed, or `null` where it was writing one and showed nothing. */
+  kept?: KeptPanel | null;
 }
 
 /**
@@ -112,6 +136,17 @@ const delegateInput = z
   })
   .strict();
 
+// `html` last: the arguments are watched as they are written, in this order.
+const showPanelInput = z
+  .object({
+    panelId: z.string().max(40).optional().describe('A card you have shown already, to change it or put it right. Leave it out for a new one'),
+    title: z.string().min(1).max(60).describe('Two or three words over the card, in their language'),
+    height: z.number().int().min(60).max(1200).optional().describe('A guess at how tall it is. It takes the height it needs'),
+    html: z.string().min(1).max(60_000).describe('The card’s markup'),
+  })
+  .strict();
+const readHistoryInput = z.object({ deviceId: z.string(), signal: z.string().max(40), hours: z.number().min(1).max(168) }).strict();
+
 function json(schema: z.ZodType): Record<string, unknown> {
   const generated = z.toJSONSchema(schema, { target: 'draft-7' }) as Record<string, unknown>;
   delete generated.$schema;
@@ -126,6 +161,8 @@ const ASSISTANT_TOOL_STEPS: Readonly<Record<string, { summary: string; kind: str
   run_automation: { summary: 'Running one of your scenes', kind: 'writing' },
   list_automations: { summary: 'Looking at what your home does by itself', kind: 'reading' },
   delegate: { summary: 'Handing this to another agent', kind: 'writing' },
+  show_panel: { summary: 'Drew a card', kind: 'writing' },
+  read_history: { summary: 'Read a device’s history', kind: 'reading' },
 };
 
 export function assistantToolStep(name: string): { summary: string; kind: string } {
@@ -134,8 +171,11 @@ export function assistantToolStep(name: string): { summary: string; kind: string
 
 export function assistantTools(
   delegates: readonly { key: string; title: string; description: string }[],
-): AutomationToolDefinition[] {
+  /** The kit its cards are made of, where the app draws them. */
+  kit?: PanelKit | undefined,
+): (AutomationToolDefinition & { streams?: boolean })[] {
   return [
+    ...(kit === undefined ? [] : cardTools(kit)),
     {
       name: 'list_devices',
       description:
@@ -214,6 +254,38 @@ export function assistantTools(
   ];
 }
 
+/** What an app that draws panels gives the assistant beside its other tools. */
+function cardTools(kit: PanelKit): (AutomationToolDefinition & { streams?: boolean })[] {
+  return [
+    {
+      name: 'show_panel',
+      description:
+        'Show a small live card in this conversation: a chart, a few readings side by side, a device to work from here. It reads the ' +
+        'home by itself and keeps itself current. `html` is markup made of these elements, and nothing else is needed — no page, no ' +
+        'styles, no colours:\n' +
+        kitInBrief(kit) +
+        '\nEvery element with a signal names its device: device="<id>". Units are the ones people use: level and position in per cent, ' +
+        'temperatures in degrees, warmth in kelvin. For example:\n' +
+        '<gh-chart device="ID" signal="temperature" range="12h" label="Bedroom"></gh-chart>\n' +
+        '<gh-row><gh-stat device="ID" signal="temperature" trend="1h"></gh-stat><gh-stat device="ID" signal="humidity"></gh-stat></gh-row>',
+      schema: () => json(showPanelInput),
+      streams: true,
+    },
+    {
+      name: 'read_history',
+      description:
+        'What a reading did over the last hours, up to a week, as a couple of dozen figures. This is how you know what happened ' +
+        'before now — how warm the night was, when the machine ran — and what a chart you show will say. Signals the hub records: ' +
+        Object.entries(kit.signals)
+          .filter(([, signal]) => signal.history !== undefined)
+          .map(([name]) => name)
+          .join(', ') +
+        '.',
+      schema: () => json(readHistoryInput),
+    },
+  ];
+}
+
 // ── Running them ─────────────────────────────────────────────────────────────
 
 /**
@@ -247,7 +319,7 @@ export async function runAssistantTool(
   rawInput: unknown,
   context: AssistantToolContext,
   budget: { perDevice: Map<string, number> },
-): Promise<AutomationToolResult> {
+): Promise<AssistantToolResult> {
   try {
     switch (name) {
       case 'list_devices':
@@ -340,11 +412,61 @@ export async function runAssistantTool(
         return { detail: rule.name, text: `Ran "${rule.name}".` };
       }
 
-      default:
-        return { isError: true, text: `There is no tool called ${name}.` };
+      case 'show_panel': {
+        if (context.cards === undefined) break;
+        const parsed = showPanelInput.safeParse(rawInput);
+        if (!parsed.success) {
+          return {
+            isError: true,
+            text: `That card was not shaped right: ${parsed.error.issues.map((issue) => `${issue.path.join('.') || '(root)'}: ${issue.message}`).join('; ')}`,
+            kept: null,
+          };
+        }
+        const { panelId, ...card } = parsed.data;
+        const put = await context.cards.show(panelId ?? null, card);
+        const errors = put.problems.filter((problem) => problem.level === 'error');
+        return {
+          detail: put.panel.title,
+          text:
+            errors.length === 0
+              ? `They can see it (panelId ${put.panel.id}). Now say the answer in words.`
+              : `They can see it (panelId ${put.panel.id}), and part of it will not work. Show it again with that panelId, put right:\n` +
+                errors.map((problem) => `- ${problem.where}: ${problem.message}`).join('\n'),
+          kept: {
+            place: CHAT_PLACE,
+            panelId: put.panel.id,
+            version: put.version,
+            title: put.panel.title,
+            height: put.panel.height,
+            problems: errors.length,
+            words: inWords(card.html, 280),
+          },
+        };
+      }
+
+      case 'read_history': {
+        if (context.cards === undefined) break;
+        const input = readHistoryInput.parse(rawInput);
+        const device = context.home().devices.find((entry) => entry.id === input.deviceId);
+        if (!device) return { isError: true, text: 'There is no device with that id in this home.' };
+        return {
+          detail: `${device.name}: ${input.signal}, ${String(input.hours)} h`,
+          ...(await historyDigest({
+            history: context.cards.history,
+            kit: context.cards.kit,
+            timezone: context.timezone(),
+            ...input,
+          })),
+        };
+      }
     }
+    return { isError: true, text: `There is no tool called ${name}.` };
   } catch (error) {
-    return { isError: true, text: `That step failed: ${(error as Error).message}` };
+    return {
+      isError: true,
+      text: `That step failed: ${(error as Error).message}`,
+      ...(name === 'show_panel' ? { kept: null } : {}),
+    };
   }
 }
 

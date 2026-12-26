@@ -81,7 +81,7 @@ const TITLE_TIMEOUT_MS = 20_000;
 const NOTHING_YET = 'NONE';
 
 /** Which agent the conversation is with — one line of context for the model. */
-export type TitleAgent = 'assistant' | 'automations';
+export type TitleAgent = 'assistant' | 'automations' | 'panels';
 
 /**
  * The instructions, the same for every conversation.
@@ -125,7 +125,9 @@ export function titlePrompt(said: readonly string[], photos: number, agent: Titl
   const who =
     agent === 'automations'
       ? 'the agent that writes the rules their home runs by itself'
-      : 'the assistant for their home';
+      : agent === 'panels'
+        ? 'the agent that makes panels, the cards on their devices’ pages'
+        : 'the assistant for their home';
   const messages = said
     .map((text) => text.slice(0, TITLE_MESSAGE_CHARS).replace(/<(\/?said)/gi, '‹$1'))
     .map((text) => `<said>\n${text}\n</said>`)

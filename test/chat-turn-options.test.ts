@@ -278,6 +278,8 @@ describe('the four chat routes', () => {
       stop: true,
       retry: true,
       efforts: ['low', 'medium', 'high'],
+      // What an app may say it draws: a hub without it shows no card to anybody.
+      draws: ['panel'],
       images: {
         maxCount: CHAT_IMAGE_MAX_COUNT,
         maxBytes: CHAT_IMAGE_MAX_BYTES,

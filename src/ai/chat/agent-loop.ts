@@ -32,6 +32,17 @@ export interface ChatToolCall {
   input: unknown;
 }
 
+/**
+ * A tool call the model is still writing: its arguments as far as they have
+ * got, as the JSON text the vendor streams. Reported only for a tool that says
+ * somebody wants to watch (`ChatTransportOptions.tools[].streams`).
+ */
+export interface ChatWriting {
+  callId: string;
+  tool: string;
+  input: string;
+}
+
 /** What a tool answered, on its way back into the conversation. */
 export interface ChatToolResult {
   id: string;
@@ -123,7 +134,7 @@ export interface ChatTransport {
    */
   round(
     context:
-      | Pick<ChatTurnContext, 'onDelta' | 'onThinking' | 'onSaid' | 'onHandOver' | 'effort'>
+      | Pick<ChatTurnContext, 'onDelta' | 'onThinking' | 'onSaid' | 'onHandOver' | 'onWriting' | 'effort'>
       | undefined,
     signal: AbortSignal,
   ): Promise<ChatRound>;
@@ -150,7 +161,17 @@ export interface ChatTransportOptions {
    *  agent ahead of the first real message rather than sent as a system turn —
    *  see `assistant-agent.ts` on why there are no mid-conversation system
    *  messages. */
-  tools: readonly { name: string; description: string; schema: () => Record<string, unknown> }[];
+  tools: readonly {
+    name: string;
+    description: string;
+    schema: () => Record<string, unknown>;
+    /**
+     * Report this tool's arguments as they are written (`onWriting`), for one
+     * whose argument is itself the thing somebody is waiting to see. Off for
+     * every other: a command to a lamp is not worth a frame a word.
+     */
+    streams?: boolean;
+  }[];
   /** Named in the sentence a timeout produces, so it reads about this agent. */
   label: string;
   timeoutMs: number;

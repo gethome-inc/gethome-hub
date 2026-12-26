@@ -67,6 +67,9 @@ export interface KitSignalReader {
   label: string;
   read(state: unknown): unknown;
   command?: (value: unknown, state: unknown) => object | null;
+  /** The series the hub records it as, and how many of its units one of ours is. */
+  history?: string;
+  scale?: number;
 }
 export interface KitFile {
   data: Buffer;

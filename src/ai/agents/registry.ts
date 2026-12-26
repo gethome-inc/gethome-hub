@@ -1,5 +1,7 @@
 import type { PermissionKey } from '../../core/access.js';
 import type { AutomationChat } from '../automation-chat.js';
+import type { ChatMessageWire } from '../chat/chat-runtime.js';
+import type { PanelChat } from '../panel-chat.js';
 
 /**
  * The agents the assistant can hand a job to.
@@ -55,9 +57,33 @@ export interface DelegateAgent {
    * fresh one rather than failing.
    */
   resume(input: { memberId: string; sessionId: string; brief: string }): Promise<boolean>;
+  /** Its own conversation, which is where the card's status is read from. */
+  transcript(sessionId: string): Promise<ChatMessageWire[]>;
+  /**
+   * Only offered in a conversation whose app draws this (`CHAT_DRAWS`): an app
+   * that has no page for an agent can show its card and never answer it.
+   */
+  draws?: string;
 }
 
-export function delegateAgents(deps: { automationChat: AutomationChat }): DelegateAgent[] {
+/** The start and the follow-up every agent on the shared runtime has. */
+function conversing(chat: AutomationChat | PanelChat): Pick<DelegateAgent, 'start' | 'resume' | 'transcript'> {
+  return {
+    async start(input) {
+      const reply = await chat.start({ memberId: input.memberId, message: input.brief });
+      return { sessionId: reply.sessionId };
+    },
+    // `reply` revives from the transcript where the memory has gone, so "can it
+    // be carried on" is a question only it can answer — null is the
+    // conversation with no rows at all.
+    async resume(input) {
+      return (await chat.reply(input.sessionId, input.memberId, input.brief)) !== null;
+    },
+    transcript: (sessionId) => chat.transcript(sessionId),
+  };
+}
+
+export function delegateAgents(deps: { automationChat: AutomationChat; panelChat?: PanelChat | undefined }): DelegateAgent[] {
   return [
     {
       key: 'automations',
@@ -70,24 +96,24 @@ export function delegateAgents(deps: { automationChat: AutomationChat }): Delega
         'devices, neither of which you can see. Not for switching something on now, and not ' +
         'for questions about a rule — you can read and press those yourself.',
       permission: 'automation.manage',
-      async start(input) {
-        const reply = await deps.automationChat.start({
-          memberId: input.memberId,
-          message: input.brief,
-        });
-        return { sessionId: reply.sessionId };
-      },
-      async resume(input) {
-        // `reply` revives from the transcript where the memory has gone, so
-        // "can it be carried on" is a question only it can answer — null is
-        // the conversation with no rows at all.
-        const reply = await deps.automationChat.reply(
-          input.sessionId,
-          input.memberId,
-          input.brief,
-        );
-        return reply !== null;
-      },
+      ...conversing(deps.automationChat),
     },
+    ...(deps.panelChat === undefined
+      ? []
+      : [
+          {
+            key: 'panels',
+            title: 'Panels agent',
+            description:
+              'Makes and changes panels: the cards that stay on a device’s own page or on the home’s page, ' +
+              'made for that device and that home. Hand it "make a better page for the washing machine", ' +
+              '"put the solar and the car on my home page", "the blind’s panel should have buttons". Name the ' +
+              'device in the brief, by its name and its id. Not for showing something once in this ' +
+              'conversation, which is `show_panel` and yours, and not for what should happen by itself.',
+            permission: 'device.edit' as const,
+            draws: 'panel',
+            ...conversing(deps.panelChat),
+          },
+        ]),
   ];
 }

@@ -178,7 +178,7 @@ describe.skipIf(!handle)('hub API', () => {
       // once and how many of those one API key may open, and the kinds of
       // panel it keeps with how big each may be.
       cameras: { kinds: ['snapshot', 'mjpeg'], maxStreams: 4, maxStreamsPerKey: 1 },
-      panels: { perDevice: 6, kinds: { web: { maxBytes: 512 * 1024, maxFiles: 64 } }, home: 16, versions: 10, kit: { version: 1 } },
+      panels: { perDevice: 6, kinds: { web: { maxBytes: 512 * 1024, maxFiles: 64 } }, home: 16, versions: 10, kit: { version: 1 }, agent: true },
     });
   });
 
@@ -1639,16 +1639,21 @@ describe.skipIf(!handle)('hub API', () => {
     expect(fresh.json()).toMatchObject({
       assistant: { effort: 'medium', efforts: ['low', 'medium', 'high'] },
       automations: { effort: 'medium', efforts: ['low', 'medium', 'high'] },
+      panels: { effort: 'medium', efforts: ['low', 'medium', 'high'] },
     });
 
     const saved = await app.inject({
       method: 'PATCH',
       url: '/api/v1/settings/ai',
       headers: auth(memberToken),
-      payload: { assistantEffort: 'high', automationsEffort: 'low' },
+      payload: { assistantEffort: 'high', automationsEffort: 'low', panelsEffort: 'high', panelsModel: 'claude-sonnet-5-6' },
     });
     expect(saved.statusCode).toBe(200);
-    expect(saved.json()).toMatchObject({ assistant: { effort: 'high' }, automations: { effort: 'low' } });
+    expect(saved.json()).toMatchObject({
+      assistant: { effort: 'high', model: 'claude-opus-5-6' },
+      automations: { effort: 'low' },
+      panels: { effort: 'high', model: 'claude-sonnet-5-6' },
+    });
 
     // A word no vendor is sent is refused rather than stored — it would be a
     // 400 in the middle of somebody's conversation instead of here — and the
@@ -1669,9 +1674,13 @@ describe.skipIf(!handle)('hub API', () => {
       method: 'PATCH',
       url: '/api/v1/settings/ai',
       headers: auth(memberToken),
-      payload: { assistantEffort: null, automationsEffort: null },
+      payload: { assistantEffort: null, automationsEffort: null, panelsEffort: null, panelsModel: null },
     });
-    expect(cleared.json()).toMatchObject({ assistant: { effort: 'medium' }, automations: { effort: 'medium' } });
+    expect(cleared.json()).toMatchObject({
+      assistant: { effort: 'medium' },
+      automations: { effort: 'medium' },
+      panels: { effort: 'medium', model: 'claude-opus-5-6' },
+    });
   });
 
   it('switches adaptation off without asking for the key again', async () => {

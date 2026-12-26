@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { and, asc, count, eq, isNull, lt, max, min, or, type SQL } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
-import { automationChatMessages } from '../../db/schema.js';
+import { automationChatMessages, members } from '../../db/schema.js';
 import type { KeepOutcome, PhotoStore } from '../../photos/store.js';
-import type { AutomationChatEvent, ChatRoundSoFar, HubEventBus } from '../../core/bus.js';
+import type { AutomationChatEvent, ChatRoundSoFar, ChatSurfaceName, HubEventBus } from '../../core/bus.js';
 import type { AiProvider, SettingsService } from '../../core/settings.js';
 import type { AiRunKind, AiRunLog, SessionSpend } from '../../core/ai-runs.js';
 import type { Logger } from '../../logging.js';
@@ -17,8 +17,10 @@ import {
   type UsableProviders,
 } from '../models.js';
 import type { AskUser } from '../automation-tools.js';
+import type { ChatWriting } from './agent-loop.js';
 import { declinedRows, failedMessageId, failureNote, failureSentence, isRetryableNote } from './failure.js';
 import { askForTitle, nameConversation, TITLE_MAX_MESSAGES, type TitleAsker } from './chat-title.js';
+import { PanelDrafts, type KeptPanel } from './panel-draft.js';
 
 /**
  * Everything a conversation with an agent needs that is not about *which*
@@ -42,7 +44,12 @@ import { askForTitle, nameConversation, TITLE_MAX_MESSAGES, type TitleAsker } fr
  */
 
 /** Which agent's conversation a stored row belongs to. */
-export type AgentSurface = 'automation' | 'assistant';
+export type AgentSurface = 'automation' | 'assistant' | 'panels';
+
+/** The agent's name in routes, frames and settings. The rows' own word for the first is older than that. */
+export function surfaceName(surface: AgentSurface): ChatSurfaceName {
+  return surface === 'automation' ? 'automations' : surface;
+}
 
 /**
  * The effort vocabulary — `ChatEffort`, the words a round may ask for
@@ -162,7 +169,7 @@ export interface ChatStepWire {
 export interface ChatMessageWire {
   id: string;
   at: string;
-  role: 'user' | 'agent' | 'question' | 'preview' | 'handoff' | 'note';
+  role: 'user' | 'agent' | 'question' | 'preview' | 'handoff' | 'panel' | 'note';
   text: string;
   data?: unknown;
 }
@@ -376,6 +383,18 @@ export class ChatPhotosBusyError extends Error {
 export const CHAT_IMAGE_MEDIA_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const;
 
 /**
+ * What an app can draw in a conversation besides words, said on each message.
+ *
+ * **The app says what it draws, and the hub never guesses.** A panel in a chat
+ * is a row and an agent the apps already out there have never met: they would
+ * show its fallback sentence, and a question from an agent they have no page
+ * for could never be answered. So an agent is only given the tools for it in a
+ * conversation whose app asked for them, and everywhere else its prompt is the
+ * one it always was, to the byte.
+ */
+export const CHAT_DRAWS = ['panel'] as const;
+
+/**
  * What `GET /hub` says a chat message can carry besides its words.
  *
  * **Presence is the capability**, the `pairing.signInCodes` rule and for its
@@ -404,6 +423,8 @@ export const CHAT_CAPABILITY = {
   retry: true,
   /** The words `effort` takes, from least to most. */
   efforts: CHAT_EFFORTS,
+  /** What a message may say its app can draw besides words, in `draws`. */
+  draws: CHAT_DRAWS,
   images: {
     maxCount: CHAT_IMAGE_MAX_COUNT,
     /** Per photo, decoded. */
@@ -442,6 +463,8 @@ export interface ChatTurnRequest {
   model?: string | undefined;
   effort?: ChatEffort | undefined;
   images?: readonly ChatImage[] | undefined;
+  /** What this app can draw in a conversation — `CHAT_DRAWS`. */
+  draws?: readonly string[] | undefined;
   /**
    * Keep these photos on the hub, where the sender has switched that on for
    * themselves and the hub has room (`src/photos/store.ts`). The app asks only
@@ -646,6 +669,14 @@ export interface ChatTurnContext {
    * in the reply itself. Labels, never ids: they are said to a person.
    */
   onHandOver?: (from: string, to: string, earlier: boolean) => void;
+  /** The arguments of a call somebody is watching be written — `ChatWriting`. */
+  onWriting?: (call: ChatWriting) => void;
+  /**
+   * What became of a panel a call was writing: the version it was kept as, or
+   * `null` where nothing of it was. The app loads it from the hub on this, and
+   * reads the row the round ends with like any other.
+   */
+  onPanel?: (callId: string, kept: KeptPanel | null) => void;
 }
 
 /**
@@ -794,6 +825,8 @@ interface LiveRound {
   saying: string;
   /** Words the round wrote and then went back to work after, until new ones begin. */
   held: string;
+  /** The panels it has written, for a page watching one take shape. */
+  drafts: PanelDrafts;
 }
 
 export interface ChatSession<Turn> {
@@ -951,6 +984,10 @@ export interface ChatSession<Turn> {
    * memory is the whole conversation.
    */
   recallFrom?: string | undefined;
+  /** The panels the round now running has kept, by place and id — see `recordPanels`. */
+  made: Map<string, KeptPanel>;
+  /** What the app it was opened from can draw — carried to every conversation reopened under it. */
+  draws?: readonly string[] | undefined;
   /**
    * The conversation could not be rebased after a photo and has been dropped
    * from memory, while turns queued on this object may still be waiting.
@@ -1117,6 +1154,11 @@ function recapLine(row: ChatMessageWire): string {
     }
     case 'handoff':
       return `You handed a task to another agent: ${row.text}`;
+    case 'panel': {
+      // With what it takes to change it again, for the preview row's reason.
+      const data = row.data as { place?: string; panelId?: string; version?: number } | undefined;
+      return `You showed a panel (place ${data?.place ?? '?'}, id ${data?.panelId ?? '?'}, version ${data?.version ?? '?'}): ${row.text}`;
+    }
     case 'note':
       return `(the hub noted: ${row.text})`;
     default:
@@ -1409,7 +1451,7 @@ export abstract class ChatRuntime<Turn extends { kind: string }> {
   /** Which agent this is, and so which rows are its own. */
   protected abstract readonly surface: AgentSurface;
   /** The socket event its frames ride on. */
-  protected abstract readonly eventName: 'automationChat' | 'assistantChat';
+  protected abstract readonly eventName: 'automationChat' | 'assistantChat' | 'panelChat';
   /** What `ai_runs` files its spend under. */
   protected abstract readonly runKind: AiRunKind;
   /** `ai_runs.adapter`, which is a label rather than a protocol here. */
@@ -1445,7 +1487,54 @@ export abstract class ChatRuntime<Turn extends { kind: string }> {
      * always run on. Absent is that setting.
      */
     model?: string | undefined;
+    /** What the app this conversation was opened from can draw (`CHAT_DRAWS`). */
+    draws?: readonly string[] | undefined;
   }): Promise<AgentConversation<Turn>>;
+
+  /**
+   * Who answers a conversation with this agent, and on what — or the refusal,
+   * before the network is touched.
+   *
+   * **Each agent reads its own model and never another's.** The automations
+   * agent once read the mapper's, so "which model recognises a device" and
+   * "which model writes a rule" shared an answer, and a home with both keys
+   * that recognised devices with OpenAI could not write a rule at all with a
+   * good Anthropic key beside it. And **nothing after this asks the vendor
+   * again**: a second check further down outlived the loop it was written for
+   * and refused an OpenAI home for a week while the assistant offered to hand
+   * it the job. Whatever this resolves is what runs.
+   *
+   * A conversation that chose its own model runs on it, or on its successor
+   * once it is retired, while its vendor's key is usable
+   * (`requestedAgentModel`); an id it cannot run falls back to the home's own
+   * setting, which `getAiSettings` has already resolved — never the stored
+   * column, the one gap that cost the mapper a release.
+   *
+   * **`ai_enabled` is not asked.** It is device recognition's switch, the way
+   * both apps have always labelled it, and it used to silence the house under a
+   * switch that said it was about recognising devices.
+   *
+   * A Claude subscription token is a credential the hub holds and cannot use,
+   * so a home with nothing but one is told so, in the code both apps already
+   * branch on.
+   */
+  protected async whoAnswers(model: string | undefined): Promise<{ provider: AiProvider; modelId: string; secret: string }> {
+    const ai = await this.base.settings.getAiSettings();
+    if (!ai.hasKey) throw new AgentNotConfiguredError('ai_not_configured');
+    const chosen = model !== undefined ? requestedAgentModel(model, await this.base.settings.agentProviders()) : null;
+    const own = ai[surfaceName(this.surface)];
+    const provider = chosen?.provider ?? own.provider;
+    if (provider === null) {
+      throw new AgentNotConfiguredError(
+        'automation_needs_anthropic',
+        'The key saved for this home can’t be used to talk to a model — a Claude subscription ' +
+          'token is not an API key. Add an Anthropic or OpenAI API key in the home’s AI settings.',
+      );
+    }
+    const secret = await this.base.settings.aiKey(provider);
+    if (!secret) throw new AgentNotConfiguredError('ai_not_configured');
+    return { provider, modelId: chosen?.modelId ?? own.model, secret };
+  }
 
   /**
    * Write down a turn arm only this surface can produce.
@@ -1471,6 +1560,12 @@ export abstract class ChatRuntime<Turn extends { kind: string }> {
    */
   protected async handedOver(): Promise<Map<string, string>> {
     return new Map();
+  }
+
+  /** What a member is called now, for whatever an agent does in their name. */
+  protected async memberName(memberId: string): Promise<string | undefined> {
+    const row = await this.base.db.query.members.findFirst({ where: eq(members.id, memberId) });
+    return row?.name;
   }
 
   /**
@@ -1513,7 +1608,7 @@ export abstract class ChatRuntime<Turn extends { kind: string }> {
 
       // Minted before the conversation, because a tool context is built with it
       // — see `openConversation`.
-      const session = await this.open(randomUUID(), input.memberId, input.topic, input.turn?.model);
+      const session = await this.open(randomUUID(), input.memberId, input.topic, input.turn?.model, input.turn?.draws);
       return await this.say(session, input.message, 'send', undefined, input.turn, release);
     } catch (error) {
       release();
@@ -1548,12 +1643,14 @@ export abstract class ChatRuntime<Turn extends { kind: string }> {
     memberId: string,
     topic?: string | undefined,
     model?: string | undefined,
+    draws?: readonly string[] | undefined,
   ): Promise<ChatSession<Turn>> {
     const conversation = await this.openConversation({
       memberId,
       topic,
       sessionId,
       ...(model !== undefined ? { model } : {}),
+      ...(draws !== undefined ? { draws } : {}),
     });
     const session: ChatSession<Turn> = {
       id: sessionId,
@@ -1565,7 +1662,9 @@ export abstract class ChatRuntime<Turn extends { kind: string }> {
       inFlight: Promise.resolve(),
       recordedUsd: 0,
       steps: [],
+      made: new Map(),
       produced: 0,
+      ...(draws !== undefined ? { draws } : {}),
       ...(topic !== undefined ? { topic, openedTopic: topic } : {}),
     };
     this.sessions.set(session.id, session);
@@ -1585,7 +1684,7 @@ export abstract class ChatRuntime<Turn extends { kind: string }> {
     const release = this.holdPhotos(turn);
     try {
       const session =
-        this.sessions.get(sessionId) ?? (await this.revive(sessionId, memberId, turn?.model));
+        this.sessions.get(sessionId) ?? (await this.revive(sessionId, memberId, turn?.model, turn?.draws));
       if (!session || session.memberId !== memberId) {
         release();
         return null;
@@ -1654,7 +1753,7 @@ export abstract class ChatRuntime<Turn extends { kind: string }> {
       claimed = target.note.id;
       this.retrying.add(claimed);
 
-      const session = this.sessions.get(sessionId) ?? (await this.revive(sessionId, memberId, turn.model));
+      const session = this.sessions.get(sessionId) ?? (await this.revive(sessionId, memberId, turn.model, turn.draws));
       if (session === null || session.memberId !== memberId) {
         this.retrying.delete(claimed);
         release();
@@ -1712,6 +1811,7 @@ export abstract class ChatRuntime<Turn extends { kind: string }> {
     /** The model the message that woke it asked for — opened on directly,
      *  rather than revived on one model and switched straight to another. */
     model?: string | undefined,
+    draws?: readonly string[] | undefined,
   ): Promise<ChatSession<Turn> | null> {
     const rows = await this.transcript(sessionId);
     if (rows.length === 0) return null;
@@ -1745,6 +1845,7 @@ export abstract class ChatRuntime<Turn extends { kind: string }> {
       topic,
       sessionId,
       ...(chosen !== undefined ? { model: chosen } : {}),
+      ...(draws !== undefined ? { draws } : {}),
     });
     const session: ChatSession<Turn> = {
       id: sessionId,
@@ -1756,11 +1857,13 @@ export abstract class ChatRuntime<Turn extends { kind: string }> {
       inFlight: Promise.resolve(),
       recordedUsd: 0,
       steps: [],
+      made: new Map(),
       produced: 0,
       // The tail, because what was being discussed when it stopped is what it
       // is about — and where that tail begins is where this memory begins.
       priming: recapOf(recalled, rows.length - recalled.length),
       ...(rows.length > recalled.length ? { recallFrom: recalled[0]!.id } : {}),
+      ...(draws !== undefined ? { draws } : {}),
       ...(topic !== undefined ? { topic, openedTopic: topic } : {}),
       // Named already, or how many chances it has had — off the rows, so a
       // restart neither asks for a name twice nor forgets one is owed.
@@ -1986,7 +2089,7 @@ export abstract class ChatRuntime<Turn extends { kind: string }> {
     const outcome = await nameConversation({
       said: worded.map((row) => row.text),
       photos,
-      agent: this.surface === 'automation' ? 'automations' : 'assistant',
+      agent: surfaceName(this.surface),
       provider,
       usable: await this.base.settings.agentProviders(),
       secretFor: (vendor) => this.base.settings.aiKey(vendor),
@@ -2006,7 +2109,7 @@ export abstract class ChatRuntime<Turn extends { kind: string }> {
 
     session.title = outcome.title;
     this.base.events.emit('chatTitle', {
-      surface: this.surface === 'automation' ? 'automations' : 'assistant',
+      surface: surfaceName(this.surface),
       sessionId: session.id,
       title: outcome.title,
       at: new Date().toISOString(),
@@ -2253,7 +2356,7 @@ export abstract class ChatRuntime<Turn extends { kind: string }> {
    */
   roundsSoFar(memberId: string): ChatRoundSoFar[] {
     const now = Date.now();
-    const surface = this.surface === 'automation' ? 'automations' : 'assistant';
+    const surface = surfaceName(this.surface);
     const rounds: ChatRoundSoFar[] = [];
     for (const session of this.sessions.values()) {
       const live = session.live;
@@ -2278,6 +2381,7 @@ export abstract class ChatRuntime<Turn extends { kind: string }> {
         ...(replying && session.repliedAt !== undefined
           ? { workedMs: Math.max(0, Math.round(session.repliedAt - began)) }
           : {}),
+        ...(live.drafts.latest !== undefined ? { drawing: live.drafts.latest } : {}),
       });
     }
     return rounds;
@@ -2585,6 +2689,7 @@ export abstract class ChatRuntime<Turn extends { kind: string }> {
         topic: session.openedTopic,
         sessionId: session.id,
         model: wanted.modelId,
+        ...(session.draws !== undefined ? { draws: session.draws } : {}),
       });
       // Everything said before this message — including an answer written
       // after it was taken — and nothing queued behind it. A failure being
@@ -2684,6 +2789,7 @@ export abstract class ChatRuntime<Turn extends { kind: string }> {
         topic: session.openedTopic,
         sessionId: session.id,
         model: session.conversation.modelId,
+        ...(session.draws !== undefined ? { draws: session.draws } : {}),
       });
       await this.settleSpend(session);
       const rows = await this.transcript(session.id);
@@ -2757,7 +2863,7 @@ export abstract class ChatRuntime<Turn extends { kind: string }> {
    */
   private async homeEffort(session: ChatSession<Turn>): Promise<ChatEffort> {
     try {
-      return await this.base.settings.agentEffort(this.surface === 'assistant' ? 'assistant' : 'automations');
+      return await this.base.settings.agentEffort(surfaceName(this.surface));
     } catch {
       return session.conversation.effort;
     }
@@ -2793,6 +2899,7 @@ export abstract class ChatRuntime<Turn extends { kind: string }> {
     // the rows are written, so a turn that throws between the two cannot hand
     // its steps to the next answer.
     session.steps = [];
+    session.made.clear();
     // And so does its clock, which the first row it writes takes as `tookMs`
     // — and, where words ended it, as `workedMs` up to the first of them.
     session.roundStartedAt = Date.now();
@@ -2815,6 +2922,15 @@ export abstract class ChatRuntime<Turn extends { kind: string }> {
       reasoning: '',
       saying: '',
       held: '',
+      drafts: new PanelDrafts((draft) =>
+        this.base.events.emit('panelDraft', {
+          surface: surfaceName(this.surface),
+          sessionId: session.id,
+          memberId: session.memberId,
+          at: new Date().toISOString(),
+          ...draft,
+        }),
+      ),
       ...(session.lastAnswer !== undefined ? { since: session.lastAnswer } : {}),
       ...(session.answering !== undefined ? { answering: session.answering } : {}),
     };
@@ -2865,6 +2981,12 @@ export abstract class ChatRuntime<Turn extends { kind: string }> {
           ? { images: request.images }
           : {}),
         signal: halt,
+        onWriting: (call) => live.drafts.wrote(call),
+        onPanel: (callId, kept) => {
+          live.drafts.finished(callId, kept);
+          // The newest of each: one written and then put right twice is one card.
+          if (kept !== null) session.made.set(`${kept.place}/${kept.panelId}`, kept);
+        },
         onStep: (summary, kind, detail, done) => {
           // Whatever was reasoned belongs to the step it was reasoned under,
           // which is the one already there rather than this one.
@@ -2984,6 +3106,7 @@ export abstract class ChatRuntime<Turn extends { kind: string }> {
          */
         this.base.log.warn({ err: error }, 'chat turn threw while stopping');
         session.lastAt = Date.now();
+        await this.recordPanels(session).catch(() => undefined);
         await this.noteHalt(session, { acted: false });
         await this.bank(session, true);
         this.settle(session, 'stopped');
@@ -3010,6 +3133,7 @@ export abstract class ChatRuntime<Turn extends { kind: string }> {
         session.answering,
       );
       this.base.log.warn({ err: error }, 'chat turn failed');
+      await this.recordPanels(session).catch(() => undefined);
       await this.write(session, 'note', note.text, note.data);
       session.lastAt = Date.now();
       // A round that failed still spent money, so it is written down like
@@ -3028,6 +3152,7 @@ export abstract class ChatRuntime<Turn extends { kind: string }> {
     // — leaves that reasoning with no later step to settle it.
     settleReasoning();
     session.lastAt = Date.now();
+    await this.recordPanels(session);
     const written = await this.recordTurn(session, turn);
     /**
      * **A stopped turn says so, after whatever it had produced** — the words
@@ -3112,6 +3237,29 @@ export abstract class ChatRuntime<Turn extends { kind: string }> {
       at: new Date().toISOString(),
       text: kind,
     });
+  }
+
+  /**
+   * A card for every panel the round kept, ahead of whatever ended it.
+   *
+   * **The runtime's rather than an arm of each agent's turn**, because it is
+   * true however a turn ends: with words, with a question about what was just
+   * drawn, out of rounds, stopped, or with the vendor gone after the panel was
+   * kept. Somebody watched it being drawn, so it is in the conversation. And
+   * **before** the words, the order it happened in, so nothing on the page
+   * changes places when the round lands.
+   *
+   * `text` is the panel said in words (`inWords`): what a client that draws no
+   * panels shows, and what the model is told it showed when a conversation is
+   * picked up again.
+   */
+  private async recordPanels(session: ChatSession<Turn>): Promise<void> {
+    const made = [...session.made.values()];
+    session.made.clear();
+    for (const { words, ...panel } of made) {
+      await this.write(session, 'panel', words.length > 0 ? `${panel.title}: ${words}` : panel.title, panel);
+      session.produced += 1;
+    }
   }
 
   /** The three arms every agent has; everything else is the surface's own. */
@@ -3322,7 +3470,9 @@ export abstract class ChatRuntime<Turn extends { kind: string }> {
       modelId: session.conversation.modelId,
       // What the conversation produced, when it produced one. A chat that
       // delivered nothing leaves it null, which is the honest answer.
-      ...(session.topic !== undefined ? { automationId: session.topic } : {}),
+      // Only a rule has a column: what a conversation about a panel is about
+      // is a place, and its cards say the rest.
+      ...(this.surface === 'automation' && session.topic !== undefined ? { automationId: session.topic } : {}),
       // And which conversation it was, which is what makes the spend
       // answerable per chat rather than only per rule.
       sessionId: session.id,

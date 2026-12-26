@@ -207,6 +207,18 @@ export interface HubEvents {
    * `automationChat` frames, arriving on a socket that already has them.
    */
   assistantChat: [event: AutomationChatEvent];
+  /** The same, for the agent that makes panels. */
+  panelChat: [event: AutomationChatEvent];
+  /**
+   * A panel an agent is writing in a conversation: its markup as far as it has
+   * got, and then the version it was kept as.
+   *
+   * **An event and a frame of its own, never a phase of the conversation's**,
+   * for `chatTitle`'s reason: a shipped app reads a phase it has never met as
+   * the end of the round. To the sockets of the member whose conversation it is
+   * and nobody else's: it is the one thing on the stream with a size.
+   */
+  panelDraft: [event: PanelDraftEvent];
   /**
    * A conversation was given its name — either agent's.
    *
@@ -225,10 +237,37 @@ export interface HubEvents {
   chatTitle: [event: ChatTitleEvent];
 }
 
+/** Which agent a conversation is with, in the routes' own words. */
+export type ChatSurfaceName = 'assistant' | 'automations' | 'panels';
+
+/** A panel being written in a conversation. */
+export interface PanelDraftEvent {
+  surface: ChatSurfaceName;
+  sessionId: string;
+  /** Whose conversation it is. Never on the wire. */
+  memberId: string;
+  /** The tool call writing it, which tells one panel of a round from the next. */
+  callId: string;
+  at: string;
+  /** Where it is going, once the model has said: a device's id, `home`, `chat`. */
+  place?: string;
+  panelId?: string;
+  title?: string;
+  /** The markup so far — the whole of it, every time (`ai/chat/panel-draft.ts`). */
+  html?: string;
+  /** Kept: this version of the panel is on the hub, to be loaded. */
+  version?: number;
+  height?: number;
+  /** How many things in it will not work as written. */
+  problems?: number;
+  /** Nothing was kept of it. */
+  dropped?: true;
+}
+
 /** A conversation's name, as it is settled. */
 export interface ChatTitleEvent {
-  /** Which agent — the routes' own word, `assistant` · `automations`. */
-  surface: 'assistant' | 'automations';
+  /** Which agent — the routes' own word, `assistant` · `automations` · `panels`. */
+  surface: ChatSurfaceName;
   sessionId: string;
   /** The name, which `GET /…/chats` now answers as the conversation's `title`. */
   title: string;
@@ -255,8 +294,8 @@ export interface ChatTitleEvent {
  * round on screen, while a `type` it has never met is dropped.
  */
 export interface ChatRoundSoFar {
-  /** Which agent — the routes' own word, `assistant` · `automations`. */
-  surface: 'assistant' | 'automations';
+  /** Which agent — the routes' own word, `assistant` · `automations` · `panels`. */
+  surface: ChatSurfaceName;
   sessionId: string;
   /** When this was read, by the hub's clock. */
   at: string;
@@ -294,6 +333,8 @@ export interface ChatRoundSoFar {
   held?: string;
   /** With `reply`: the milliseconds from the round beginning to its first word, which the first `delta` carried. */
   workedMs?: number;
+  /** The panel the round is writing or has just kept, as its newest `panelDraft` frame said it. */
+  drawing?: Omit<PanelDraftEvent, 'surface' | 'sessionId' | 'memberId' | 'at'>;
 }
 
 /**

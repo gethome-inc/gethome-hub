@@ -15,7 +15,7 @@
     "critical": "Values that need somebody: `1400..`",
     "min": "The least of its scale",
     "max": "The most of its scale",
-    "device": "Another of the home's devices, by id. Only in a panel made for the home, only one it declared",
+    "device": "Another of the home's devices, by id. Only in a panel for the home or for a chat",
     "endpoint": "Which part of a device that has several, by number"
   },
   "elements": {

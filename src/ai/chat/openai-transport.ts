@@ -12,6 +12,7 @@ import {
   type ChatToolResult,
   type ChatTransport,
   type ChatTransportOptions,
+  type ChatWriting,
 } from './agent-loop.js';
 import type { ChatImage } from './chat-runtime.js';
 
@@ -167,6 +168,7 @@ export function createOpenAiTransport(options: ChatTransportOptions): ChatTransp
     // one of these tools already has.
     strict: false,
   }));
+  const watched = new Set(tools.filter((tool) => tool.streams === true).map((tool) => tool.name));
   const usage = new RunUsage(modelId);
   /** The conversation, in the vendor's own shape. */
   const input: unknown[] = [];
@@ -285,6 +287,8 @@ export function createOpenAiTransport(options: ChatTransportOptions): ChatTransp
             thought += delta.length;
             context?.onThinking?.(delta);
           },
+          watched,
+          onWriting: context?.onWriting,
         });
       } catch (error) {
         if (haltedBy(signal)) {
@@ -401,6 +405,9 @@ async function streamResponse(request: {
   log: Logger;
   onDelta: ((delta: string) => void) | undefined;
   onThinking: ((delta: string) => void) | undefined;
+  /** The tools whose arguments somebody watches being written, and who watches. */
+  watched: ReadonlySet<string>;
+  onWriting: ((call: ChatWriting) => void) | undefined;
 }): Promise<ResponseBody> {
   let response: Response;
   try {
@@ -465,6 +472,8 @@ async function streamResponse(request: {
    * lets an app start each heading on a line of its own.
    */
   let summaryPart: string | undefined;
+  /** Calls to watched tools as they are written, by the item they are. */
+  const writing = new Map<string, ChatWriting>();
 
   for await (const event of serverSentEvents(response.body)) {
     switch (event.type) {
@@ -480,6 +489,21 @@ async function streamResponse(request: {
         if (summaryPart !== undefined && part !== summaryPart) request.onThinking?.('\n\n');
         summaryPart = part;
         request.onThinking?.(delta);
+        break;
+      }
+      case 'response.output_item.added': {
+        const item = event.data['item'] as (ResponseItem & { id?: string }) | undefined;
+        if (item?.type === 'function_call' && request.watched.has(item.name ?? '')) {
+          writing.set(String(item.id), { callId: String(item.call_id), tool: String(item.name), input: '' });
+        }
+        break;
+      }
+      case 'response.function_call_arguments.delta': {
+        const call = writing.get(String(event.data['item_id']));
+        const delta = event.data['delta'];
+        if (call === undefined || typeof delta !== 'string') break;
+        call.input += delta;
+        request.onWriting?.({ ...call });
         break;
       }
       case 'response.completed': {

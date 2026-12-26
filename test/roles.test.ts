@@ -523,6 +523,15 @@ describe.skipIf(!handle)('roles and permissions', () => {
         { model: 'claude-opus-5-6' } as object,
       ],
       ['POST', '/api/v1/automations/templates/away', 'automation.manage', {} as object],
+      // Making a panel in conversation ends in one on a page everybody sees, so
+      // it takes the key that putting one there takes — and `hub.ai` besides.
+      ['POST', '/api/v1/panels/agent/chat', 'device.edit', { message: 'hi' } as object],
+      ['GET', '/api/v1/panels/agent/chats', 'device.edit', undefined],
+      ['GET', '/api/v1/panels/agent/chat/44444444-4444-4444-a444-444444444444', 'device.edit', undefined],
+      ['DELETE', '/api/v1/panels/agent/chat/44444444-4444-4444-a444-444444444444', 'device.edit', undefined],
+      ['POST', '/api/v1/panels/agent/chat/44444444-4444-4444-a444-444444444444/messages', 'device.edit', { message: 'hi' } as object],
+      ['POST', '/api/v1/panels/agent/chat/44444444-4444-4444-a444-444444444444/stop', 'device.edit', undefined],
+      ['POST', '/api/v1/panels/agent/chat/44444444-4444-4444-a444-444444444444/retry', 'device.edit', { model: 'claude-opus-5-6' } as object],
       // **The assistant is `hub.ai` alone**, not `automation.manage`: asking
       // what the kitchen is doing and switching a lamp on is the floor, and a
       // conversation is guarded by the key it spends. Handing a job to the

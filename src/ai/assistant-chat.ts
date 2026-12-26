@@ -1,18 +1,18 @@
 import { randomUUID } from 'node:crypto';
-import { eq } from 'drizzle-orm';
-import { members } from '../db/schema.js';
 import type { AiRunKind } from '../core/ai-runs.js';
 import type { AccessService } from '../core/access.js';
 import type { ActivityService } from '../core/activity.js';
 import type { AutomationEngine } from '../automations/engine.js';
 import type { AiProvider } from '../core/settings.js';
+import { CHAT_PLACE, type PanelService } from '../panels/store.js';
 import type { HubCommand } from '../schema/index.js';
 import type { AssistantTurn } from './assistant-agent.js';
-import type { AssistantToolContext, DelegateOutcome } from './assistant-tools.js';
+import type { AssistantCards, AssistantToolContext, DelegateOutcome } from './assistant-tools.js';
 import { delegateAgents, type DelegateAgent } from './agents/registry.js';
-import { requestedAgentModel } from './models.js';
 import { LIVE_MODEL, LIVE_USD_PER_MINUTE, SIDEBAND_MAX_SECONDS } from './voice/live-wire.js';
 import type { AutomationChat } from './automation-chat.js';
+import type { HistoryReader } from './history-digest.js';
+import type { PanelChat } from './panel-chat.js';
 import {
   AgentNotConfiguredError,
   ChatRuntime,
@@ -64,6 +64,8 @@ export interface HandoffPayload {
    * a status apart from the same status with one more rule under it.
    */
   automationIds: string[];
+  /** The panels it made for this job: which, and what each is called. */
+  panels?: { place: string; panelId: string; title: string }[];
 }
 
 export interface AssistantChatOptions extends ChatRuntimeOptions {
@@ -79,8 +81,12 @@ export interface AssistantChatOptions extends ChatRuntimeOptions {
    */
   registry: { execute(deviceId: string, endpointId: number, command: HubCommand): Promise<void> };
   engine: AutomationEngine;
-  /** The agent a job can be handed to, and the store its status is read from. */
+  /** The agents a job can be handed to, and where each one's status is read from. */
   automationChat: AutomationChat;
+  panelChat?: PanelChat | undefined;
+  /** What a card in this conversation is kept in, and what it is drawn from. */
+  panels?: PanelService | undefined;
+  history?: HistoryReader | undefined;
   /** Overridden in tests, so the suite never reaches a provider. */
   createConversation?: (input: {
     provider: AiProvider;
@@ -152,14 +158,16 @@ export class AssistantChat extends ChatRuntime<AssistantTurn> {
 
   constructor(private readonly options: AssistantChatOptions) {
     super(options);
-    this.delegates = delegateAgents({ automationChat: options.automationChat });
+    this.delegates = delegateAgents({ automationChat: options.automationChat, panelChat: options.panelChat });
     // The other agent's own frames say when one of its turns has landed.
     // Nothing is polled and nothing new is emitted: this is the same `turn`
     // frame the app is already drawing from.
-    options.events.on('automationChat', (event) => {
-      if (event.phase !== 'turn') return;
-      void this.followDelegated(event.sessionId).catch(() => undefined);
-    });
+    for (const name of ['automationChat', 'panelChat'] as const) {
+      options.events.on(name, (event) => {
+        if (event.phase !== 'turn') return;
+        void this.followDelegated(event.sessionId).catch(() => undefined);
+      });
+    }
   }
 
   /** A suite's conversations name nothing unless it says otherwise. */
@@ -281,9 +289,11 @@ export class AssistantChat extends ChatRuntime<AssistantTurn> {
    * to ask something is still asking.
    */
   private async standingOf(
+    agentKey: string,
     sessionId: string,
-  ): Promise<{ status: string; automationIds: string[] }> {
-    const all = await this.options.automationChat.transcript(sessionId);
+  ): Promise<Pick<HandoffPayload, 'status' | 'automationIds' | 'panels'>> {
+    const agent = this.delegates.find((entry) => entry.key === agentKey);
+    const all = (await agent?.transcript(sessionId)) ?? [];
     /**
      * **The job, not the conversation.** A follow-up goes back to the agent
      * that already has the work, so one conversation can hold two jobs — and
@@ -298,16 +308,23 @@ export class AssistantChat extends ChatRuntime<AssistantTurn> {
       .filter((row) => row.role === 'preview')
       .map((row) => (row.data as { automationId?: string } | undefined)?.automationId)
       .filter((id): id is string => typeof id === 'string');
+    // The newest card of each, by the panel it is.
+    const panels = new Map<string, { place: string; panelId: string; title: string }>();
+    for (const row of rows) {
+      const data = row.data as { place?: string; panelId?: string; title?: string } | undefined;
+      if (row.role !== 'panel' || data?.place === undefined || data.panelId === undefined) continue;
+      panels.set(`${data.place}/${data.panelId}`, { place: data.place, panelId: data.panelId, title: data.title ?? '' });
+    }
     const last = rows.at(-1);
     const status =
       last?.role === 'question'
         ? 'asked'
-        : automationIds.length > 0
+        : automationIds.length > 0 || panels.size > 0
           ? 'delivered'
           : last?.role === 'note'
             ? 'failed'
             : 'working';
-    return { status, automationIds };
+    return { status, automationIds, ...(panels.size > 0 ? { panels: [...panels.values()] } : {}) };
   }
 
   /** A delegated conversation has finished a turn — say so on the card. */
@@ -315,11 +332,15 @@ export class AssistantChat extends ChatRuntime<AssistantTurn> {
     const tracked = this.delegated.get(sessionId);
     if (!tracked) return;
 
-    const { status, automationIds } = await this.standingOf(sessionId);
-    const payload: HandoffPayload = { ...tracked.payload, status, automationIds };
+    const standing = await this.standingOf(tracked.payload.agent, sessionId);
+    const payload: HandoffPayload = { ...tracked.payload, ...standing };
     // Unchanged is not worth a write, and this fires on every turn the other
     // agent takes.
-    if (status === tracked.payload.status && automationIds.length === tracked.payload.automationIds.length) {
+    if (
+      standing.status === tracked.payload.status &&
+      standing.automationIds.length === tracked.payload.automationIds.length &&
+      (standing.panels?.length ?? 0) === (tracked.payload.panels?.length ?? 0)
+    ) {
       return;
     }
     this.delegated.set(sessionId, { ...tracked, payload });
@@ -367,7 +388,7 @@ export class AssistantChat extends ChatRuntime<AssistantTurn> {
        * word until that agent next spoke, which for one waiting on an answer
        * is for ever.
        */
-      const standing = await this.standingOf(handoff.sessionId);
+      const standing = await this.standingOf(handoff.agent, handoff.sessionId);
       const payload: HandoffPayload = {
         agent: handoff.agent,
         title: agent?.title ?? handoff.agent,
@@ -403,71 +424,23 @@ export class AssistantChat extends ChatRuntime<AssistantTurn> {
 
   // ── Provider ───────────────────────────────────────────────────────────────
 
-  /**
-   * Build the conversation, refusing before the network is touched.
-   *
-   * The same two refusals the automations agent has, and for the same
-   * reasons — a home with no key, and a key of the wrong kind. They carry the
-   * same codes because both apps already branch on them.
-   *
-   * **`ai_enabled` is not one of them.** That switch is device recognition's,
-   * and it is what both apps have always labelled it; it used to stop this
-   * conversation too, which silenced the house under a switch that said it
-   * was about recognising devices. Whether this phone may send anything is
-   * the app's own question, asked before a message leaves it.
-   */
+  /** Build the conversation, refusing before the network is touched (`whoAnswers`). */
   protected async openConversation(input: {
     memberId: string;
     topic: string | undefined;
     sessionId: string;
     model?: string | undefined;
+    draws?: readonly string[] | undefined;
   }): Promise<AgentConversation<AssistantTurn>> {
-    const ai = await this.options.settings.getAiSettings();
-    if (!ai.hasKey) throw new AgentNotConfiguredError('ai_not_configured');
-    /**
-     * **Whose key answers, and what runs on it — both from `getAiSettings`.**
-     *
-     * This used to refuse anything but Anthropic outright, which was honest
-     * while only that loop was written and is now simply wrong: a home with an
-     * OpenAI key runs on it. What is left of that refusal is the one case it
-     * was always really about — a stored Anthropic *subscription token*, which
-     * is a credential the hub holds and cannot use, with no OpenAI key beside
-     * it. The code stays because both apps branch on it; the sentence says the
-     * true thing now.
-     */
-    /**
-     * **A conversation that chose its own model runs on it** — the chat's own
-     * picker, which moves this conversation and nobody else's — or on that
-     * model's successor once it is retired, while its vendor's key is usable.
-     * Resolved through `requestedAgentModel` so those rules stay in one place;
-     * anything it
-     * cannot run falls back to the home's setting below.
-     */
-    const chosen =
-      input.model !== undefined
-        ? requestedAgentModel(input.model, await this.options.settings.agentProviders())
-        : null;
-    const provider = chosen?.provider ?? ai.assistant.provider;
-    if (provider === null) {
-      throw new AgentNotConfiguredError(
-        'automation_needs_anthropic',
-        'The key saved for this home can’t be used to talk to a model — a Claude subscription ' +
-          'token is not an API key. Add an Anthropic or OpenAI API key in the home’s AI settings.',
-      );
-    }
-    const secret = await this.options.settings.aiKey(provider);
-    if (!secret) throw new AgentNotConfiguredError('ai_not_configured');
-
-    // What will *run*, never the stored column — the one gap that cost the
-    // mapper a release, and `getAiSettings` has already closed it here.
-    const modelId = chosen?.modelId ?? ai.assistant.model;
+    const { provider, modelId, secret } = await this.whoAnswers(input.model);
 
     // Imported here rather than at the top, the `lazy.ts` seam: a hub nobody
     // has talked to never loads the SDK.
     const [{ assistantSystemPrompt, assistantTaskPrompt }] = await Promise.all([
       import('./assistant-prompts.js'),
     ]);
-    const systemPrompt = assistantSystemPrompt(this.delegates);
+    const tools = this.toolContext(input.memberId, input.sessionId, modelId, input.draws ?? []);
+    const systemPrompt = assistantSystemPrompt(tools.delegates, tools.cards !== undefined);
     const taskPrompt = assistantTaskPrompt({
       home: this.options.engine.homeView(),
       timezone: this.options.settings.timezone,
@@ -494,7 +467,7 @@ export class AssistantChat extends ChatRuntime<AssistantTurn> {
       systemPrompt,
       taskPrompt,
       log: this.options.log,
-      tools: this.toolContext(input.memberId, input.sessionId),
+      tools,
     });
   }
 
@@ -507,8 +480,29 @@ export class AssistantChat extends ChatRuntime<AssistantTurn> {
    * feed is read a week later. And a handover is refused or allowed by *that
    * member's* role, which is a question only this conversation can answer.
    */
-  private toolContext(memberId: string, sessionId: string): AssistantToolContext {
+  private toolContext(memberId: string, sessionId: string, modelId = '', draws: readonly string[] = []): AssistantToolContext {
+    const { panels, history } = this.options;
+    const cards: AssistantCards | undefined =
+      draws.includes('panel') && panels !== undefined && history !== undefined
+        ? {
+            kit: panels.kits.current,
+            history,
+            show: async (panelId, card) =>
+              panels.put(
+                CHAT_PLACE,
+                panelId,
+                {
+                  kind: 'web',
+                  title: card.title,
+                  ...(card.height !== undefined ? { height: card.height } : {}),
+                  files: [{ path: 'index.html', dataBase64: Buffer.from(card.html, 'utf8').toString('base64') }],
+                },
+                { id: memberId, name: (await this.memberName(memberId)) ?? null, madeBy: 'chat', model: modelId },
+              ),
+          }
+        : undefined;
     return {
+      ...(cards !== undefined ? { cards } : {}),
       home: () => this.options.engine.homeView(),
       timezone: () => this.options.settings.timezone,
       stateOf: (deviceId, endpointId) => this.options.engine.stateFor(deviceId, endpointId),
@@ -535,11 +529,9 @@ export class AssistantChat extends ChatRuntime<AssistantTurn> {
         }),
       delegate: async (agent, brief, fresh) =>
         this.delegate({ memberId, sessionId, agentKey: agent, brief, fresh }),
-      delegates: this.delegates.map((agent) => ({
-        key: agent.key,
-        title: agent.title,
-        description: agent.description,
-      })),
+      delegates: this.delegates
+        .filter((agent) => agent.draws === undefined || draws.includes(agent.draws))
+        .map((agent) => ({ key: agent.key, title: agent.title, description: agent.description })),
     };
   }
 
@@ -575,9 +567,9 @@ export class AssistantChat extends ChatRuntime<AssistantTurn> {
    * ever settle, so marking it leaves the conversation marked for the life of
    * the process and logs a typed follow-up as speech.
    */
-  beginVoice(existing?: string): string {
+  beginVoice(existing?: string, draws: readonly string[] = []): string {
     const sessionId = existing ?? randomUUID();
-    this.spokenSessions.add(sessionId);
+    this.spokenSessions.set(sessionId, draws);
     return sessionId;
   }
 
@@ -624,8 +616,11 @@ export class AssistantChat extends ChatRuntime<AssistantTurn> {
    *
    * What is left is a hub killed outright mid-conversation, where the set goes
    * with the process.
+   *
+   * Each with what the app holding the line draws (`CHAT_DRAWS`): a spoken
+   * message comes from a sideband, which has no body to say it in.
    */
-  private readonly spokenSessions = new Set<string>();
+  private readonly spokenSessions = new Map<string, readonly string[]>();
 
   /**
    * Ask the home something somebody said out loud, and wait for the answer.
@@ -691,11 +686,12 @@ export class AssistantChat extends ChatRuntime<AssistantTurn> {
     // session id belonging to somebody else fell through to it and this round
     // wrote into their conversation. See the method for why that is not the
     // same question as reading one.
+    const draws = this.spokenSessions.get(input.sessionId);
     const session =
       this.sessions.get(input.sessionId) ??
-      (await this.revive(input.sessionId, input.memberId)) ??
+      (await this.revive(input.sessionId, input.memberId, undefined, draws)) ??
       ((await this.maySpeakInto(input.sessionId, input.memberId))
-        ? await this.open(input.sessionId, input.memberId)
+        ? await this.open(input.sessionId, input.memberId, undefined, undefined, draws)
         : null);
     if (session === null || session.memberId !== input.memberId) return null;
 
@@ -908,8 +904,4 @@ export class AssistantChat extends ChatRuntime<AssistantTurn> {
     return this.memberName(memberId);
   }
 
-  private async memberName(memberId: string): Promise<string | undefined> {
-    const row = await this.options.db.query.members.findFirst({ where: eq(members.id, memberId) });
-    return row?.name;
-  }
 }

@@ -104,13 +104,14 @@ export interface AiAgentSettings {
   effort: ChatEffort;
 }
 
-/** The two agents that keep a model and an effort of their own. */
-export type AiAgent = 'assistant' | 'automations';
+/** The agents that keep a model and an effort of their own. */
+export type AiAgent = 'assistant' | 'automations' | 'panels';
 
 /** Where each agent's effort is stored. Absent means `AGENT_EFFORT`. */
 const EFFORT_KEYS: Record<AiAgent, string> = {
   assistant: 'ai_assistant_effort',
   automations: 'ai_automations_effort',
+  panels: 'ai_panels_effort',
 };
 
 export interface AiSettings {
@@ -172,6 +173,8 @@ export interface AiSettings {
   assistant: AiAgentSettings;
   /** What writes the home's rules. Its own choice, not the assistant's. */
   automations: AiAgentSettings;
+  /** What makes the home's panels. */
+  panels: AiAgentSettings;
   /**
    * True when both keys are stored, so which provider recognises devices is a
    * choice somebody has to make rather than one the hub can derive. An app
@@ -312,6 +315,11 @@ export class SettingsService {
         usable,
         await this.agentEffort('automations'),
       ),
+      panels: agentSettings(
+        await this.get<string>('ai_panels_model'),
+        usable,
+        await this.agentEffort('panels'),
+      ),
     };
   }
 
@@ -424,6 +432,12 @@ export class SettingsService {
   async setAutomationsModel(model: string | null): Promise<void> {
     if (model === null) await this.unset('ai_automations_model');
     else await this.set('ai_automations_model', model);
+  }
+
+  /** Which model makes the home's panels. Its own key, as each agent's is. */
+  async setPanelsModel(model: string | null): Promise<void> {
+    if (model === null) await this.unset('ai_panels_model');
+    else await this.set('ai_panels_model', model);
   }
 
   /** Which provider recognises devices when both keys are configured. */

@@ -115,7 +115,7 @@ export async function createAssistantConversation(
     secret: auth.secret,
     modelId,
     systemPrompt,
-    tools: assistantTools(tools.delegates),
+    tools: assistantTools(tools.delegates, tools.cards?.kit),
     label: 'the assistant',
     timeoutMs: ASSISTANT_TIMEOUT_MS,
     // See the note at the top of the file: a chat, not a cached descriptor.
@@ -304,6 +304,8 @@ export async function createAssistantConversation(
           // many matched. Absent for a tool with nothing worth reading under
           // its name.
           context?.onStep?.(step.summary, step.kind, result.detail, changed);
+          // A card is written down by the runtime, whatever ends the turn.
+          if (result.kept !== undefined) context?.onPanel?.(call.id, result.kept);
           results.push({
             id: call.id,
             text: result.text,

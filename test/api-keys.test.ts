@@ -400,6 +400,14 @@ describe.skipIf(!handle)('API keys', () => {
     'POST /api/v1/panels/check': 'deny',
     'POST /api/v1/panels/chat/:panelId/keep': 'deny',
     'GET /api/v1/panels/kit/:version/:file': 'deny',
+    // A conversation is what somebody in the home said.
+    'POST /api/v1/panels/agent/chat': 'deny',
+    'POST /api/v1/panels/agent/chat/:id/messages': 'deny',
+    'POST /api/v1/panels/agent/chat/:id/stop': 'deny',
+    'POST /api/v1/panels/agent/chat/:id/retry': 'deny',
+    'GET /api/v1/panels/agent/chats': 'deny',
+    'GET /api/v1/panels/agent/chat/:id': 'deny',
+    'DELETE /api/v1/panels/agent/chat/:id': 'deny',
     // A camera shows people, so `camera.view` is a key's only when it was
     // given it on purpose. A still is a fresh request under the key's rate
     // limit; a live stream is held by the proxy to one a key at a time, and

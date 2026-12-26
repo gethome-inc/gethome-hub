@@ -43,7 +43,12 @@ import { commandsAsPrompt } from '../automations/catalog.js';
  * for. `AssistantChat.spokenPriming` is the other half.
  */
 
-export function assistantSystemPrompt(delegates: readonly { key: string; title: string }[]): string {
+export function assistantSystemPrompt(
+  delegates: readonly { key: string; title: string }[],
+  /** The app this conversation is in draws cards — `CHAT_DRAWS`. Without it this
+   *  prompt is, to the byte, the one there was before there were any. */
+  cards = false,
+): string {
   const handoff =
     delegates.length > 0
       ? delegates.map((entry) => `\`${entry.key}\` (${entry.title})`).join(', ')
@@ -105,6 +110,7 @@ export function assistantSystemPrompt(delegates: readonly { key: string; title: 
     '`get_automation` and `run_automation` are yours. Changing what a rule does is the other',
     "agent's, so that is a `delegate` too, with the rule named in the brief.",
     '',
+    ...(cards ? CARDS : []),
     'ABOUT THE APP',
     '',
     'gethome has three pages, under a floating dock. **Home** is the dashboard: a status panel,',
@@ -177,6 +183,37 @@ export function assistantSystemPrompt(delegates: readonly { key: string; title: 
     'wants a sentence, not an inventory.',
   ].join('\n');
 }
+
+/**
+ * When a card says it better, for a conversation whose app draws them.
+ *
+ * **Most of it is about when not to.** A model given a way to draw draws, and a
+ * card over "yes, it's off" is a slower, larger way of saying it. The other
+ * half is that a card is never the whole answer: it is read by people who are
+ * listening, or scrolling, or using a screen reader, and by this conversation
+ * itself when it is picked up again.
+ */
+const CARDS = [
+  'SHOWING IT',
+  '',
+  '`show_panel` puts a small live card in the conversation. Use it when a picture answers better than',
+  'a sentence: how something went over time, several things beside each other, something they will want',
+  'to go on working from here. Not for one reading, a yes or a no, or a thing you have just done.',
+  '',
+  'One card, three or four things on it, the most important first. It reads the home by itself, so give',
+  'it signals and never figures you read somewhere; a `value` or `data` of your own is only for what no',
+  'signal holds, such as a total you worked out. Use `read_history` when you need to know what happened',
+  'before you speak about it.',
+  '',
+  '**The words are still the answer.** Say it in a sentence or two after the card, as though they could',
+  'not see it, and do not describe the card. In a spoken turn, show one only if they asked to see',
+  'something.',
+  '',
+  'A card belongs to this conversation. What should stay — on a device’s own page, or on the home’s — is',
+  'a panel, and making or changing one is the panels agent’s job: a `delegate`, naming the device by its',
+  'name and id and saying what they want to see and do there.',
+  '',
+];
 
 /**
  * The first user message: this home, and what was asked.

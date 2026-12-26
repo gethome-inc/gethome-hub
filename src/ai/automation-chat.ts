@@ -1,7 +1,6 @@
 import { and, asc, eq } from 'drizzle-orm';
 import type { AiProvider } from '../core/settings.js';
 import { automationChatMessages } from '../db/schema.js';
-import { requestedAgentModel } from './models.js';
 import type { AiRunKind } from '../core/ai-runs.js';
 import type { AutomationEngine } from '../automations/engine.js';
 import type { AutomationStore } from '../automations/store.js';
@@ -286,15 +285,7 @@ export class AutomationChat extends ChatRuntime<AutomationTurn> {
 
   // ── Provider ───────────────────────────────────────────────────────────────
 
-  /**
-   * Build the conversation, loading only the half this home is configured for.
-   *
-   * **`ai_enabled` is deliberately not asked.** It is device recognition's
-   * switch — the one both apps have always labelled that way — and it used to
-   * stop this agent as well, so a home that turned recognition off to save
-   * money found it could no longer write a rule either. The assistant makes
-   * the same exception, for the same reason.
-   */
+  /** Build the conversation, loading only the half this home is configured for (`whoAnswers`). */
   protected async openConversation(input: {
     memberId: string;
     topic: string | undefined;
@@ -302,81 +293,7 @@ export class AutomationChat extends ChatRuntime<AutomationTurn> {
     model?: string | undefined;
   }): Promise<AutomationConversation> {
     const automationId = input.topic;
-    const ai = await this.options.settings.getAiSettings();
-    if (!ai.hasKey) throw new AgentNotConfiguredError('ai_not_configured');
-
-    /**
-     * **This agent picks its own provider, and it is deliberately not the
-     * mapper's.**
-     *
-     * `ai.provider` answers "which model reads a device's exposes tree" — a
-     * different question, and reading the same field once turned an unrelated
-     * preference into a refusal: a home with both keys that recognises devices
-     * with OpenAI could not write a rule at all, with a perfectly good
-     * Anthropic key sitting beside it. Worse, the refusal was an
-     * `AiUnavailableError` the route rethrew as a 500.
-     *
-     * It also used to fall back to `'openai'` and then refuse it, because only
-     * the Anthropic loop was written. Both loops exist now
-     * (`chat/transport.ts`), so the fallback is a real one: the provider comes
-     * from this agent's own stored model, and from whichever key the home
-     * actually has when that model's vendor is not one of them.
-     *
-     * **And nothing below asks the vendor again.** The refusal outlived the
-     * loop it was written for: a second check further down still turned an
-     * OpenAI home away with "needs an Anthropic key" — the assistant's twin had
-     * lost it, this one had not, and a test pinned it as correct — so a home
-     * whose one key was OpenAI's could talk to the assistant and not write a
-     * rule, while the assistant offered to hand it the job. Whatever this line
-     * resolves is what runs.
-     *
-     * A subscription token is not an API key — the loops authenticate with a
-     * key — so a home holding only that has, for this purpose, no Anthropic key
-     * at all, and `getAiSettings` has already decided that.
-     */
-    /**
-     * **A conversation that chose its own model runs on it**, or on its
-     * successor once it is retired, while its vendor's key is usable — the
-     * picker in the chat,
-     * applied to this one conversation and to nobody else's. Through
-     * `requestedAgentModel`, so whether a vendor counts is still decided in
-     * one place; an id it cannot run falls back to this agent's own setting,
-     * which is what an unchosen conversation has always run on.
-     */
-    const chosen =
-      input.model !== undefined
-        ? requestedAgentModel(input.model, await this.options.settings.agentProviders())
-        : null;
-    const provider = chosen?.provider ?? ai.automations.provider;
-    if (provider === null) {
-      throw new AgentNotConfiguredError(
-        'automation_needs_anthropic',
-        'The key saved for this home can’t be used to talk to a model — a Claude subscription ' +
-          'token is not an API key. Add an Anthropic or OpenAI API key in the home’s AI settings.',
-      );
-    }
-    const secret = await this.options.settings.aiKey(provider);
-    if (!secret) throw new AgentNotConfiguredError('ai_not_configured');
-
-    /**
-     * **This agent's own model, and it did not have one.**
-     *
-     * It read `ai[provider].model` — the *mapper's* column, through the
-     * mapper's list — so "which model recognises a device" and "which model
-     * writes a rule" shared an answer. It never showed, because the mapper
-     * offered one model and Sonnet was not on its list, so `effectiveModel`
-     * handed back Opus whatever was stored. Now it reads its own column
-     * through `AGENT_MODELS`, which is the same list the assistant is offered
-     * and a choice made separately: answering questions about the house and
-     * writing the rules it runs by itself are different jobs, and a home may
-     * want to spend differently on them.
-     *
-     * Resolved by `getAiSettings` rather than here — never the stored column,
-     * which is the one bug that cost the mapper a release: every surface that
-     * *reported* a model went through the resolver while the call that picked
-     * one to run read the column.
-     */
-    const modelId = chosen?.modelId ?? ai.automations.model;
+    const { provider, modelId, secret } = await this.whoAnswers(input.model);
 
     const home = this.options.engine.homeView();
     const editing =

@@ -13,6 +13,7 @@ import type {
   AutomationRunEvent,
   AutomationStatusEvent,
   ChatRoundSoFar,
+  PanelDraftEvent,
   ChatTitleEvent,
   CommissioningUpdate,
 } from '../core/bus.js';
@@ -273,6 +274,8 @@ const MAX_CLIENT_MESSAGE_BYTES = 4096;
  *   {"type":"aiRun","event":{phase,id,at,kind,exposesHash,step?,ok?,costUsd?}}
  *   {"type":"automationRun","run":{…}}
  *   {"type":"automationChat"|"assistantChat","chat":{sessionId,phase,at,text,…}}
+ *   {"type":"panelChat","chat":{sessionId,phase,at,text,…}}
+ *   {"type":"panelDraft","panelDraft":{surface,sessionId,callId,html?|version?,…}}
  *   {"type":"chatTitle","chatTitle":{surface,sessionId,title,at}}
  *   {"type":"chatRound","chatRound":{surface,sessionId,steps,reply?,…}}   on subscribing
  *       to "automations": each round already running in your conversations, so far
@@ -663,6 +666,19 @@ export function attachWebSocket(
     if (memberId === null || !deps.access.canAs(memberId, 'hub.ai', key)) return;
     send({ type: 'assistantChat', chat: event });
   };
+  /** The panels agent's, for whoever may read its conversations (`GET /panels/agent/chat/:id`). */
+  const mayHearPanels = (): boolean =>
+    memberId !== null && deps.access.canAs(memberId, 'hub.ai', key) && deps.access.canAs(memberId, 'device.edit', key);
+  const onPanelChat = (event: AutomationChatEvent) => {
+    if (mayHearPanels()) send({ type: 'panelChat', chat: event });
+  };
+  /**
+   * A panel being written, to the member whose conversation it is and nobody
+   * else's: it is the one frame here with a size, and no other page draws it.
+   */
+  const onPanelDraft = ({ memberId: whose, ...draft }: PanelDraftEvent) => {
+    if (memberId === whose && deps.access.canAs(memberId, 'hub.ai', key)) send({ type: 'panelDraft', panelDraft: draft });
+  };
   /**
    * A conversation's name, as it is settled — either agent's, narrowed the way
    * that agent's own frames are, since a name is made of what somebody said.
@@ -678,6 +694,7 @@ export function attachWebSocket(
   const onChatTitle = (event: ChatTitleEvent) => {
     if (memberId === null || !deps.access.canAs(memberId, 'hub.ai', key)) return;
     if (event.surface === 'automations' && !deps.access.canAs(memberId, 'automation.manage', key)) return;
+    if (event.surface === 'panels' && !mayHearPanels()) return;
     send({ type: 'chatTitle', chatTitle: event });
   };
 
@@ -704,13 +721,14 @@ export function attachWebSocket(
     if (memberId === null || !deps.access.canAs(memberId, 'hub.ai', null)) return;
     let rounds: ChatRoundSoFar[];
     try {
-      rounds = [...deps.assistantChat.roundsSoFar(memberId), ...deps.automationChat.roundsSoFar(memberId)];
+      rounds = [deps.assistantChat, deps.automationChat, deps.panelChat].flatMap((chat) => chat?.roundsSoFar(memberId!) ?? []);
     } catch {
       return;
     }
     const readsAutomations = deps.access.canAs(memberId, 'automation.manage', null);
     for (const round of rounds) {
       if (round.surface === 'automations' && !readsAutomations) continue;
+      if (round.surface === 'panels' && !mayHearPanels()) continue;
       send({ type: 'chatRound', chatRound: round });
     }
   };
@@ -777,6 +795,8 @@ export function attachWebSocket(
         if (key === null) {
           deps.events.on('automationChat', onAutomationChat);
           deps.events.on('assistantChat', onAssistantChat);
+          deps.events.on('panelChat', onPanelChat);
+          deps.events.on('panelDraft', onPanelDraft);
           deps.events.on('chatTitle', onChatTitle);
           sendRoundsSoFar();
         }
@@ -803,6 +823,8 @@ export function attachWebSocket(
       deps.events.off('automationStatus', onAutomationStatus);
       deps.events.off('automationChat', onAutomationChat);
       deps.events.off('assistantChat', onAssistantChat);
+      deps.events.off('panelChat', onPanelChat);
+      deps.events.off('panelDraft', onPanelDraft);
       deps.events.off('chatTitle', onChatTitle);
     }
   };
@@ -932,6 +954,8 @@ export function attachWebSocket(
       deps.events.off('automationStatus', onAutomationStatus);
       deps.events.off('automationChat', onAutomationChat);
       deps.events.off('assistantChat', onAssistantChat);
+      deps.events.off('panelChat', onPanelChat);
+      deps.events.off('panelDraft', onPanelDraft);
       deps.events.off('chatTitle', onChatTitle);
     }
     subscribed.clear();

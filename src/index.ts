@@ -39,6 +39,7 @@ import { AutomationStore } from './automations/store.js';
 import { AutomationEngine } from './automations/engine.js';
 import { AutomationChat } from './ai/automation-chat.js';
 import { AssistantChat } from './ai/assistant-chat.js';
+import { PanelChat } from './ai/panel-chat.js';
 import type { ZigbeeAdapter } from './adapters/zigbee/adapter.js';
 import type { MqttAdapter } from './adapters/mqtt/adapter.js';
 import type { MatterAdapter } from './adapters/matter/adapter.js';
@@ -306,9 +307,23 @@ async function main(): Promise<void> {
     log: log.child({ module: 'ai' }),
     keptPhotos: photos,
   });
-  // The assistant. It holds the automations chat rather than the other way
-  // round, because delegation only goes one way: the assistant hands a job
-  // over, and the agent it hands to knows nothing about it.
+  // The agent that makes panels, on the same terms.
+  const panelChat = new PanelChat({
+    db,
+    settings,
+    events,
+    runs: aiRuns,
+    log: log.child({ module: 'ai' }),
+    keptPhotos: photos,
+    panels,
+    registry,
+    engine: automations,
+    history,
+    activity,
+  });
+  // The assistant. It holds the other two rather than the other way round,
+  // because delegation only goes one way: the assistant hands a job over, and
+  // the agent it hands to knows nothing about it.
   const assistantChat = new AssistantChat({
     db,
     settings,
@@ -320,11 +335,14 @@ async function main(): Promise<void> {
     registry,
     engine: automations,
     automationChat,
+    panelChat,
+    panels,
+    history,
     keptPhotos: photos,
   });
   // The fortnight a transcript is kept for, kept on a clock rather than only
   // when somebody happens to begin a conversation (`ChatRuntime.startSweeping`).
-  const stopChatSweeps = [automationChat.startSweeping(), assistantChat.startSweeping()];
+  const stopChatSweeps = [automationChat, assistantChat, panelChat].map((chat) => chat.startSweeping());
 
   let radioPressure: RadioPressureWatch | undefined;
 
@@ -444,6 +462,7 @@ async function main(): Promise<void> {
     // message, which is `lazy.ts`'s seam one module over.
     automationChat,
     assistantChat,
+    panelChat,
     photos,
     roomPictures,
     mappings: new MappingLibrary({

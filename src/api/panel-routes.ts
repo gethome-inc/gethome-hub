@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { ActivityService } from '../core/activity.js';
 import type { PermissionKey } from '../core/access.js';
 import type { RegistryDevice } from '../core/registry.js';
+import { panelActivity, type PanelNews } from '../panels/activity.js';
 import { readPanel, type PanelContext } from '../panels/check.js';
 import { compileGlance } from '../panels/glance.js';
 import { CHAT_PLACE, HOME_PLACE, PANEL_ID_PATTERN, PanelError, type PanelAuthor, type PanelRefusal, type PanelService } from '../panels/store.js';
@@ -92,28 +93,20 @@ export function registerPanelRoutes(app: FastifyInstance, deps: PanelRouteDeps):
   interface Standing {
     place: string;
     panelId: string;
-    /** "on Bedroom air", "for the home" — how the activity log says it. */
-    where: string;
     device: RegistryDevice | null;
   }
   const standing = (request: FastifyRequest): Standing | null => {
     const params = z.object({ id: z.uuid().optional(), place: z.enum([HOME_PLACE, CHAT_PLACE]).optional(), panelId: z.string().max(40) }).parse(request.params);
     if (params.id !== undefined) {
       const device = deps.getDevice(params.id);
-      return device ? { place: params.id, panelId: params.panelId, where: `on ${device.name}`, device } : null;
+      return device ? { place: params.id, panelId: params.panelId, device } : null;
     }
-    return { place: params.place ?? HOME_PLACE, panelId: params.panelId, where: 'for the home', device: null };
+    return { place: params.place ?? HOME_PLACE, panelId: params.panelId, device: null };
   };
-  const record = async (request: FastifyRequest, at: Standing, message: string, data: Record<string, unknown> = {}): Promise<void> => {
+  const record = async (request: FastifyRequest, at: Standing, did: PanelNews['did'], about: Pick<PanelNews, 'title' | 'version' | 'from'>): Promise<void> => {
+    // What a chat showed is on nobody's page, so there is nothing to tell the house.
     if (at.place === CHAT_PLACE) return;
-    const who = actor(request);
-    await activity.record({
-      kind: at.device ? 'device.panel' : 'home.panel',
-      message: `${who.name} ${message}`,
-      memberId: who.memberId,
-      ...(at.device ? { deviceId: at.device.id } : {}),
-      data: { ...(at.device ? { deviceName: at.device.name } : {}), panelId: at.panelId, ...data, ...who.data },
-    });
+    await activity.record(panelActivity({ did, who: actor(request), device: at.device, panelId: at.panelId, ...about }));
   };
   const missing = (reply: FastifyReply): FastifyReply => reply.code(404).send({ error: 'not_found' });
 
@@ -175,14 +168,7 @@ export function registerPanelRoutes(app: FastifyInstance, deps: PanelRouteDeps):
           },
           author(request, { madeBy, model }),
         );
-        if (result.changed && !body.draft) {
-          await record(
-            request,
-            at,
-            result.version === 1 ? `installed the panel “${result.panel.title}” ${at.where}.` : `changed the panel “${result.panel.title}” ${at.where}.`,
-            { title: result.panel.title, version: result.version },
-          );
-        }
+        if (result.changed && !body.draft) await record(request, at, 'shown', { title: result.panel.title, version: result.version });
         return result;
       } catch (error) {
         return refuse(error, reply);
@@ -200,23 +186,18 @@ export function registerPanelRoutes(app: FastifyInstance, deps: PanelRouteDeps):
       const at = standing(request);
       const title = at && panels.detail(at.place, at.panelId)?.panel.title;
       if (!at || !(await panels.remove(at.place, at.panelId))) return missing(reply);
-      await record(request, at, `removed a panel ${at.device ? `from ${at.device.name}` : 'from the home'}.`, { removed: true, ...(title ? { title } : {}) });
+      await record(request, at, 'removed', { title: title ?? undefined });
       return reply.code(204).send();
     });
 
-    /** Show the draft to everybody — or, named, an earlier version again without making a new one of it. */
+    /** Show the draft to everybody. */
     app.post(`${base}/:panelId/publish`, edits, async (request, reply) => {
       const at = standing(request);
       if (!at) return missing(reply);
       try {
         const panel = await panels.publish(at.place, at.panelId);
         if (!panel) return missing(reply);
-        await record(
-          request,
-          at,
-          panel.version === 1 ? `installed the panel “${panel.title}” ${at.where}.` : `changed the panel “${panel.title}” ${at.where}.`,
-          { title: panel.title, version: panel.version },
-        );
+        await record(request, at, 'shown', { title: panel.title, version: panel.version });
         return { panel };
       } catch (error) {
         return refuse(error, reply);
@@ -238,7 +219,7 @@ export function registerPanelRoutes(app: FastifyInstance, deps: PanelRouteDeps):
       try {
         const panel = await panels.restore(at.place, at.panelId, version, author(request));
         if (!panel) return missing(reply);
-        await record(request, at, `went back to version ${String(version)} of the panel “${panel.title}” ${at.where}.`, { title: panel.title, version: panel.version });
+        await record(request, at, 'restored', { title: panel.title, version: panel.version, from: version });
         return { panel };
       } catch (error) {
         return refuse(error, reply);
@@ -310,12 +291,11 @@ export function registerPanelRoutes(app: FastifyInstance, deps: PanelRouteDeps):
     const shown = panels.detail(CHAT_PLACE, panelId);
     if (device === undefined || !shown) return missing(reply);
     const title = body.title ?? shown.panel.title;
-    const id = body.id ?? freeId(panels, body.place, title);
+    const id = body.id ?? panels.freeId(body.place, title);
     try {
       const result = await panels.keep(panelId, { place: body.place, panelId: id, title }, author(request));
       if (!result) return missing(reply);
-      const at: Standing = { place: body.place, panelId: id, where: device ? `on ${device.name}` : 'for the home', device };
-      if (result.changed) await record(request, at, `kept the panel “${result.panel.title}” ${at.where}.`, { title: result.panel.title, version: result.version });
+      if (result.changed) await record(request, { place: body.place, panelId: id, device }, 'kept', { title: result.panel.title, version: result.version });
       return { ...result, place: body.place };
     } catch (error) {
       return refuse(error, reply);
@@ -352,20 +332,4 @@ export function registerPanelRoutes(app: FastifyInstance, deps: PanelRouteDeps):
     const found = panels.kits.get(version)?.file(file);
     return sendFile(request, reply, found ? { data: found.data, file: { path: file, bytes: found.data.length, sha256: found.sha256, type: found.type } } : null);
   });
-}
-
-/** An id out of a title that nothing in the place has yet: "Bedroom air" is `bedroom-air`, then `bedroom-air-2`. */
-export function freeId(panels: PanelService, place: string, title: string): string {
-  const word =
-    title
-      .normalize('NFKD')
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '')
-      .slice(0, 34)
-      .replace(/-+$/, '') || 'panel';
-  for (let count = 1; ; count += 1) {
-    const id = count === 1 ? word : `${word}-${String(count)}`;
-    if (!panels.detail(place, id)) return id;
-  }
 }
