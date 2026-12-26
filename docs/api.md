@@ -2132,7 +2132,7 @@ there, and `brief` the first message to `POST /panels/agent/chat` when somebody
 takes it up. An app offers it on a device that has no panel yet.
 
 `panels` is present only on a device that has [panels](#panels) — each
-`{id, kind, title, height, sha256, updatedAt, version, versions, kit?, draft?, glance?}`,
+`{id, kind, title, height, sha256, updatedAt, version, versions, kit?, draft?, glance?, data?}`,
 with `updatedAt` in epoch ms like `offlineExpected.at` — so every other device's
 wire is byte-for-byte what it was, and an app from before panels never meets the
 key. `kind` is how the apps draw it (`web` today) and **an app reads it as an
@@ -2142,7 +2142,8 @@ made of and changes when any of it does, which makes it the key an app caches a
 panel under. `id` is unique among the device's panels of every kind. `version`
 is which one is shown and `versions` how many are kept; `draft` is one waiting
 for a yes; `kit` the design kit it was written for, absent for a page that uses
-none; `glance: true` that it has a face for a Home Screen.
+none; `glance: true` that it has a face for a Home Screen; `data: true` that it
+remembers something, which `GET …/panels/:panelId` answers with.
 
 `program` is present only on a device that said it is a **program** — a
 script, a bridge or a service running on a computer, rather than a board — on

@@ -318,7 +318,10 @@ describe.skipIf(!handle)('panels', () => {
     const heard: unknown[] = [];
     events.on('panelData', (...news) => heard.push(news));
     await store.put(HOME_PLACE, 'chores', page('x'), null);
+    expect(store.list(HOME_PLACE)[0]).not.toHaveProperty('data');
     expect(await store.remember(HOME_PLACE, 'chores', { done: ['bins'] })).toBe(true);
+    // So a phone asks for it only where there is something to ask for.
+    expect(store.list(HOME_PLACE)[0]).toMatchObject({ id: 'chores', data: true });
     expect(await store.remember(HOME_PLACE, 'chores', { done: ['bins'] })).toBe(true);
     expect(heard).toEqual([[HOME_PLACE, 'chores', { done: ['bins'] }]]);
     expect(store.detail(HOME_PLACE, 'chores')?.data).toEqual({ done: ['bins'] });

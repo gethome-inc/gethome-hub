@@ -82,6 +82,8 @@ export interface PanelSummary {
   draft?: number;
   /** It has a face for the Home Screen. */
   glance?: true;
+  /** It remembers something, which `GET …/:panelId` answers with; most panels never do. */
+  data?: true;
   uses?: PanelUses;
 }
 
@@ -1011,6 +1013,7 @@ function summary(panel: StoredPanel, version: StoredVersion): PanelSummary {
     ...(version.kit !== null ? { kit: version.kit } : {}),
     ...(panel.draft !== null ? { draft: panel.draft } : {}),
     ...(version.glance ? { glance: true as const } : {}),
+    ...(panel.memory !== null ? { data: true as const } : {}),
     ...(version.uses ? { uses: version.uses } : {}),
   };
 }
