@@ -638,9 +638,9 @@ ignored files without a word, a hub's `data/` included.
   **It is always a line in the log** (`member.owner-code`), with no `memberId`,
   written before the code is answered.
 - **The hub is a LAN service, and the one attack that reaches past a bearer
-  token is rebinding.** Every route but `GET /hub`, `POST /pair` and
-  `POST /hub/proof` is behind a token, and no browser can attach one
-  cross-origin: there are no cookies here, so a hostile page has no ambient
+  token is rebinding.** Every route but `GET /hub`, `POST /pair`,
+  `POST /hub/proof` and `POST /hub/owner-code` (which answers only this machine)
+  is behind a token, and no browser can attach one cross-origin: there are no cookies here, so a hostile page has no ambient
   authority to borrow, and asking for an
   `Authorization` header triggers a preflight this API answers with a 404.
   **That is why no CORS plugin is registered — the absence is the policy**, and

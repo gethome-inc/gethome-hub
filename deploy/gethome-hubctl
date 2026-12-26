@@ -341,16 +341,19 @@ cmd_claim() {
 # account, like everything here that touches that directory, over whatever stood
 # at the name rather than through it, and it goes to curl on standard input,
 # because an argument is something every account on the machine can read. The hub
-# deletes one that worked; the trap is for one that did not.
+# deletes one that worked; the traps are for one that did not, and for a terminal
+# closed on it. 3 is a proof that could not be left at all, and `as_hub`'s own
+# reason has been printed by then.
 ask_as_owner() {
   local proof
   proof="$(od -An -N32 -v -tx1 /dev/urandom | tr -d ' \n')"
   [[ ${#proof} -eq 64 ]] || return 1
   trap 'as_hub rm -f "$OWNER_PROOF" 2>/dev/null' EXIT
+  trap 'exit 1' HUP INT TERM
   # shellcheck disable=SC2016  # $1 is the inner shell's own argument.
   printf '%s\n' "$proof" \
     | as_hub sh -c 'umask 077; rm -f "$1" && set -C && cat > "$1"' sh "$OWNER_PROOF" \
-    || return 1
+    || return 3
   printf '{"proof":"%s"%s}' "$proof" "${1:-}" \
     | curl -sS --max-time 20 -w '\n%{http_code}' -X POST "${API}/hub/owner-code" \
         -H 'Content-Type: application/json' --data-binary @- 2>/dev/null
@@ -414,8 +417,12 @@ cmd_owner_code() {
 # none. 4 is a hub too old to be asked: this script is newer than the build
 # that is running, as it is after a rollback.
 owner_answer() {
-  local said status
-  said="$(ask_as_owner "$1")" || said=""
+  local said status asked=0
+  said="$(ask_as_owner "$1")" || asked=$?
+  if [[ $asked -eq 3 ]]; then
+    echo "gethome-hubctl: couldn't write to ${DATA_DIR} as ${HUB_USER}, which is how the hub knows this is its own machine. Run it with sudo; if that is how it was run, see: gethome-hubctl status" >&2
+    return 1
+  fi
   status="${said##*$'\n'}"
   said="${said%$'\n'*}"
   case "$status" in
@@ -428,8 +435,11 @@ owner_answer() {
       echo "The build this hub is running can't do this yet." >&2
       echo "Update it first, which changes nothing in the home: sudo gethome-hubctl update" >&2
       return 4 ;;
+    400)
+      echo "gethome-hubctl: that isn't a member's id. See: gethome-hubctl owner-code --list" >&2
+      return 1 ;;
     403)
-      echo "gethome-hubctl: the hub didn't accept this machine's proof. Is its data in ${DATA_DIR}?" >&2
+      echo "gethome-hubctl: the hub didn't accept this machine's proof. If somebody else asked at the same moment, try again. Otherwise, is its data in ${DATA_DIR}?" >&2
       return 1 ;;
     *)
       echo "gethome-hubctl: the hub refused (${status:-no answer}). Its log may say why: gethome-hubctl logs" >&2
@@ -449,7 +459,7 @@ for owner in json.load(sys.stdin)["owners"]:
     name = "".join(c if c.isprintable() else " " for c in owner["name"])
     seen = (owner.get("lastUsedAt") or "")[:10]
     print(owner["memberId"], name + (", last here " + seen if seen else ""))
-' <<<"$1" 2>/dev/null)" || die "couldn't read the owners. Try: gethome-hubctl owner-code --new"
+' <<<"$1" 2>/dev/null)" || die "couldn't read the owners here. Ask with --list, and then --as <member id>, or --new"
   count="$(grep -c . <<<"$lines")"
   {
     echo "Who are you?"

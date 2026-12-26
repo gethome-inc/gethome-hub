@@ -109,7 +109,9 @@ stay as they are, and the home's activity says that a code was made.
 Coming back as yourself leaves the devices you had signed in. If one was lost or
 stolen, choose *somebody new* instead, and then remove the old owner in the app.
 
-If it says that this build can't do it yet, `sudo gethome-hubctl update` first.
+If it prints its list of commands instead, or says that this build can't do it
+yet, the hub is from before this: `sudo gethome-hubctl update` first, which
+changes nothing in the home.
 **A home with two owners never needs any of this**: give the role to somebody
 else in it, or to your own phone.
 

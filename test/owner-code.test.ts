@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import {
   chmodSync,
@@ -14,7 +14,7 @@ import {
 } from 'node:fs';
 import { tmpdir, userInfo } from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { pino } from 'pino';
 import type { FastifyInstance } from 'fastify';
@@ -194,6 +194,8 @@ describe.skipIf(!handle)('owner-code', () => {
             GETHOME_DATA_DIR: dataDir,
             GETHOME_CONF: conf,
             GETHOME_USER: userInfo().username,
+            AS_HUB_LOG: path.join(conf, 'as-hub.log'),
+            CURL_LOG: path.join(conf, 'curl.log'),
             ...env,
           },
         },
@@ -208,10 +210,23 @@ describe.skipIf(!handle)('owner-code', () => {
     bin = path.join(conf, 'bin');
     mkdirSync(bin);
     // `sudo` runs the rest, and `setpriv` does too, past its own options: a
-    // test cannot change who it is.
+    // test cannot change who it is. So it writes down what it was asked, which
+    // is the question: a command that is not in that log is one root ran by
+    // itself. `curl` writes down what everybody on the machine could read of
+    // it, and what the proof's file looked like while it was being asked.
+    const curl = execFileSync('sh', ['-c', 'command -v curl'], { encoding: 'utf8' }).trim();
     for (const [name, body] of [
       ['sudo', 'exec "$@"'],
-      ['setpriv', 'while [ "$1" != "--" ]; do shift; done; shift; exec "$@"'],
+      [
+        'setpriv',
+        'printf \'%s\\n\' "$*" >> "$AS_HUB_LOG"; while [ "$1" != "--" ]; do shift; done; shift; exec "$@"',
+      ],
+      [
+        'curl',
+        `printf '%s\\n' "$*" >> "$CURL_LOG"
+         [ ! -f "$GETHOME_DATA_DIR/owner-proof" ] || ls -l "$GETHOME_DATA_DIR/owner-proof" | cut -c1-10 >> "$CURL_LOG"
+         exec '${curl}' "$@"`,
+      ],
     ] as const) {
       writeFileSync(path.join(bin, name), `#!/bin/sh\n${body}\n`);
       chmodSync(path.join(bin, name), 0o755);
@@ -288,7 +303,7 @@ describe.skipIf(!handle)('owner-code', () => {
     expect(hub.pairing).toEqual({ signInCodes: true, ownerCodes: true });
   });
 
-  it('gives everybody but this machine one refusal, whatever they send', async () => {
+  it('gives everybody but this machine one refusal, before it says anything of the body', async () => {
     const { owner } = await claimedHome();
     const refusal = { status: 403, body: { error: 'not_on_this_machine' } };
     const answer = async (body: object, from?: string) => {
@@ -455,6 +470,69 @@ describe.skipIf(!handle)('owner-code', () => {
     expect(existsSync(path.join(dataDir, 'owner-proof'))).toBe(false);
   });
 
+  it('gethome-hubctl touches the hub’s directory only as the hub’s account, and shows nobody the proof', async () => {
+    await claimedHome();
+    for (const name of ['as-hub.log', 'curl.log']) rmSync(path.join(conf, name), { force: true });
+    expect((await hubctl(['owner-code', '--new'])).status).toBe(0);
+    const file = path.join(dataDir, 'owner-proof');
+    const asHub = readFileSync(path.join(conf, 'as-hub.log'), 'utf8').trimEnd().split('\n');
+    const dropped = /^--reuid=\d+ --regid=\d+ --clear-groups -- (.*)$/;
+    // The write and the clearing up, and both of them dropped to the account:
+    // a root-owned 0600 file is one the hub could not read besides.
+    expect(asHub.map((line) => dropped.exec(line)?.[1])).toEqual([
+      expect.stringMatching(/^sh -c umask 077; rm -f "\$1" && set -C && cat > "\$1" sh /),
+      `rm -f ${file}`,
+    ]);
+    const curl = readFileSync(path.join(conf, 'curl.log'), 'utf8');
+    expect(curl).toContain('/hub/owner-code');
+    // Not in an argument, which every account on the machine can read.
+    expect(curl).not.toMatch(/[0-9a-f]{64}/);
+    // And nobody else's to open while it is there.
+    expect(curl.trimEnd().split('\n').at(-1)).toBe('-rw-------');
+  });
+
+  it('gethome-hubctl clears its proof up when the terminal is closed on it', async () => {
+    const { createServer } = await import('node:http');
+    // A hub that says it is owned, and then never answers the question.
+    let asked: () => void = () => undefined;
+    const waiting = new Promise<void>((resolve) => {
+      asked = resolve;
+    });
+    const slow = createServer((request, response) => {
+      request.resume();
+      if (request.url === '/api/v1/hub') response.end('{"hubId":"hub-slow","claimed":true}');
+      else asked();
+    });
+    await new Promise<void>((resolve) => slow.listen(0, '127.0.0.1', resolve));
+    const address = slow.address();
+    writeFileSync(
+      path.join(conf, 'hub.env'),
+      `PORT=${typeof address === 'object' && address ? address.port : 0}\n`,
+    );
+    const child = spawn('bash', [HUBCTL, 'owner-code', '--new'], {
+      detached: true,
+      stdio: 'ignore',
+      env: {
+        ...process.env,
+        PATH: `${bin}:${process.env.PATH ?? ''}`,
+        GETHOME_DATA_DIR: dataDir,
+        GETHOME_CONF: conf,
+        GETHOME_USER: userInfo().username,
+        AS_HUB_LOG: path.join(conf, 'as-hub.log'),
+        CURL_LOG: path.join(conf, 'curl.log'),
+      },
+    });
+    const ended = new Promise((resolve) => child.once('exit', resolve));
+    await waiting;
+    expect(existsSync(path.join(dataDir, 'owner-proof'))).toBe(true);
+    // What a closed terminal does: everything in its group is told.
+    process.kill(-child.pid!, 'SIGHUP');
+    await ended;
+    slow.closeAllConnections();
+    await new Promise((resolve) => slow.close(resolve));
+    await vi.waitFor(() => expect(existsSync(path.join(dataDir, 'owner-proof'))).toBe(false));
+  });
+
   it('gethome-hubctl takes a planted link away rather than writing through it', async () => {
     await claimedHome();
     const kept = path.join(conf, 'kept');
@@ -494,6 +572,21 @@ describe.skipIf(!handle)('owner-code', () => {
     // The proof that did not work is not left lying about.
     expect(existsSync(path.join(elsewhere, 'owner-proof'))).toBe(false);
     rmSync(elsewhere, { recursive: true });
+
+    // The hub was never asked: its log has nothing to say about these.
+    for (const [env, words] of [
+      [{ GETHOME_USER: 'nobody-by-this-name' }, "couldn't write to"],
+      [{ GETHOME_DATA_DIR: path.join(conf, 'not-there') }, "couldn't write to"],
+    ] as const) {
+      const unwritten = await hubctl(['owner-code', '--new'], env);
+      expect(unwritten.status).toBe(1);
+      expect(unwritten.err).toContain(words);
+      expect(unwritten.err).not.toContain('Its log');
+    }
+    // Shaped like an id, and not one.
+    const shaped = await hubctl(['owner-code', '--as', '12345678-1234-9234-9234-123456789012']);
+    expect(shaped.status).toBe(1);
+    expect(shaped.err).toContain("isn't a member's id");
 
     await app.close();
     const silent = await hubctl(['owner-code', '--new']);
