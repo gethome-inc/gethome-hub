@@ -6,6 +6,8 @@ import type { RegistryDevice } from '../core/registry.js';
 import { panelActivity, type PanelNews } from '../panels/activity.js';
 import { readPanel, type PanelContext } from '../panels/check.js';
 import { compileGlance } from '../panels/glance.js';
+import { isWholePage, wrapPanel } from '../panels/kit.js';
+import { describeSignals } from '../panels/signals.js';
 import { CHAT_PLACE, HOME_PLACE, PANEL_ID_PATTERN, PanelError, type PanelAuthor, type PanelRefusal, type PanelService } from '../panels/store.js';
 
 /**
@@ -310,20 +312,38 @@ export function registerPanelRoutes(app: FastifyInstance, deps: PanelRouteDeps):
   /**
    * Read a panel without keeping it: what is wrong with it, what it reaches,
    * and its faces. For a tool that wants to know before it asks anybody.
+   *
+   * With no `html` it only says what the device has to show and to set, which
+   * is what whoever writes a panel needs to know first. With `page: true` it
+   * hands back the document an app would be served, so a tool can show the
+   * panel to a person before it is on anybody's page — made here rather than
+   * there, because what goes round a panel is this kit's business and changes
+   * with it.
    */
   app.post('/api/v1/panels/check', { ...memberOnly, bodyLimit: BODY_LIMIT }, async (request, reply) => {
     const body = z
-      .object({ place: z.union([z.literal(HOME_PLACE), z.uuid()]), html: z.string().min(1).max(BODY_LIMIT), glance: z.string().max(20_000).optional() })
+      .object({
+        place: z.union([z.literal(HOME_PLACE), z.uuid()]),
+        html: z.string().min(1).max(BODY_LIMIT).optional(),
+        glance: z.string().max(20_000).optional(),
+        title: z.string().min(1).max(60).optional(),
+        page: z.boolean().optional(),
+      })
       .strict()
       .parse(request.body);
-    if (body.place !== HOME_PLACE && !deps.getDevice(body.place)) return missing(reply);
+    const device = body.place === HOME_PLACE ? null : deps.getDevice(body.place);
+    if (device === undefined) return missing(reply);
     const kit = panels.kits.current;
-    const reading = readPanel([{ path: 'index.html', text: body.html }], kit, deps.context(body.place));
-    const face = compileGlance(body.glance ?? body.html, kit);
+    const html = body.html ?? '';
+    const reading = readPanel([{ path: 'index.html', text: html }], kit, deps.context(body.place));
+    const face = html === '' ? { glance: null, problems: [] } : compileGlance(body.glance ?? html, kit);
     return {
       problems: [...reading.problems, ...face.problems.map((message) => ({ level: 'warning' as const, where: 'gh-glance', message }))],
       uses: { devices: reading.devices, scenes: reading.scenes },
       glance: face.glance,
+      kit: panels.kits.describe(),
+      ...(device ? { signals: describeSignals(kit, device).map((note) => ({ ...note, recorded: kit.catalog.signals[note.name]?.history === true })) } : {}),
+      ...(body.page && html !== '' ? { page: isWholePage(html) ? html : wrapPanel(html, body.title ?? 'Panel', kit.version) } : {}),
     };
   });
 

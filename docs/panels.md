@@ -98,7 +98,10 @@ conversation — because drawing something nobody has drawn takes longer than
 answering a question. An ordinary panel is a few cents.
 
 **From a tool**, over `PUT /devices/:id/panels/:panelId`: gethome studio installs
-the ones its agent makes that way. The checker answers every write.
+the ones its agent makes that way. The checker answers every write, and
+`POST /panels/check` answers the same before there is one: what is wrong with a
+panel, what a device has to show and to set, and the page as an app would be
+served it, for a tool that shows it to somebody first.
 
 **On a suggestion.** The agent that works out a new Zigbee device also judges
 whether the page an app draws by itself does it justice, and may leave a title, a
@@ -147,7 +150,8 @@ A phone's own widgets are drawn by the system, in another process, and run no we
 page. So a panel's faces are compiled into a tree of the elements that have one
 (`src/panels/glance.ts`): what `<gh-glance size="small">` says, or, where nobody
 wrote one, the number the panel leads with and what fits beside it. Same words,
-another renderer. `GET /panels/glances` lists them.
+another renderer. An `item` there that names a device and nothing else is that
+device in a row: its name, and what it is doing. `GET /panels/glances` lists them.
 
 ## What an app gives a panel
 
@@ -184,9 +188,10 @@ author named. See [security.md](security.md).
 A panel sizes itself: it is as wide as it is given, from half a phone to a desktop
 window, and says how tall it came out. **The app enforces all of it.** The bridge
 is where a command to another device is refused, not the panel's good manners.
-Two refusals an author meets first, because every app should have them: **nothing
+Refusals an author meets, because every app should have them: **nothing
 is worked, saved or opened by a panel nobody has touched** since it loaded, so a
-script that sends a command as it starts sends nothing; and **no scene that can
+script that sends a command as it starts sends nothing; **no more than eight
+commands in a second**, so a slider sends once, when it is let go; and **no scene that can
 unlock a door is pressed from a panel**, for the reason no command here is a
 lock's — what a button is called is no promise of what it does.
 

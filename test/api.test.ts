@@ -546,7 +546,18 @@ describe.skipIf(!handle)('hub API', () => {
       expect.stringContaining('names the device'),
       expect.stringContaining('no scene called "Nope"'),
     ]);
+    expect(checked).not.toHaveProperty('page');
+    expect(checked).not.toHaveProperty('signals');
     expect((await call('GET', '/api/v1/panels')).json().panels).toHaveLength(1);
+
+    // What a tool that shows a panel before it is kept asks for: the page as an
+    // app would be served it, round markup and round nothing that is a page.
+    const page = (await call('POST', '/api/v1/panels/check', { place: 'home', html: '<gh-text>Hi</gh-text>', title: 'A & B', page: true })).json().page;
+    expect(page).toContain('<title>A &amp; B</title>');
+    expect(page).toContain('/_kit/1/kit.js');
+    expect(page).toContain('<gh-panel>\n<gh-text>Hi</gh-text>\n</gh-panel>');
+    const whole = '<!doctype html><html><body>Mine</body></html>';
+    expect((await call('POST', '/api/v1/panels/check', { place: 'home', html: whole, page: true })).json().page).toBe(whole);
 
     const script = await call('GET', '/api/v1/panels/kit/1/kit.js');
     expect(script.statusCode).toBe(200);
@@ -561,6 +572,34 @@ describe.skipIf(!handle)('hub API', () => {
       'Georgy removed a panel from the home.',
       'Georgy installed the panel “Evening” for the home.',
     ]);
+  });
+
+  it('says what a device has to show and to set, before anything is written for it', async () => {
+    adapter.bus!.deviceUpserted({
+      adapter: 'mqtt',
+      externalId: 'greenhouse-1',
+      suggestedName: 'Greenhouse',
+      endpoints: [{ endpointId: 1, deviceKind: 'sensor', capabilities: ['temperature', 'onOff'], primary: 'temperature' }],
+    });
+    adapter.bus!.stateChanged('mqtt', 'greenhouse-1', 1, {
+      onOff: true,
+      sensors: { temperatureCenti: 2140 },
+      custom: { fields: [{ id: 'water', label: 'Water', control: 'value', unit: '%', min: 0, max: 100, settable: false }], values: { water: 64 } },
+    });
+    await registry.flush();
+    const device = registry.listDevices().find((candidate) => candidate.externalId === 'greenhouse-1')!;
+    const ask = async (payload: object) => app.inject({ method: 'POST', url: '/api/v1/panels/check', headers: auth(ownerToken), payload });
+    const said = (await ask({ place: device.id })).json();
+    expect(said.problems).toEqual([]);
+    expect(said.kit).toMatchObject({ version: 1 });
+    expect(said.signals).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: 'temperature', value: 21.4, settable: false, recorded: true }),
+      expect.objectContaining({ name: 'on', value: true, settable: true, recorded: false }),
+      expect.objectContaining({ name: 'custom.water', label: 'Water', unit: '%', min: 0, max: 100, settable: false, recorded: false }),
+    ]));
+    expect((await ask({ place: '00000000-0000-4000-8000-000000000000' })).statusCode).toBe(404);
+    expect((await ask({ place: device.id, html: '<gh-stat signal="co2"></gh-stat>' })).json().problems).toHaveLength(1);
+    await registry.removeDevice(device.id);
   });
 
   /**
