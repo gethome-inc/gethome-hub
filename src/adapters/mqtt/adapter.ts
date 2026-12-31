@@ -1,4 +1,5 @@
 import mqtt from 'mqtt';
+import { MqttBridges } from './bridge.js';
 import type {
   AdapterBus,
   AdapterDeviceDescriptor,
@@ -73,6 +74,7 @@ export class MqttAdapter implements ProtocolAdapter {
 
   private client: mqtt.MqttClient | null = null;
   private bus: AdapterBus | null = null;
+  private bridges?: MqttBridges;
   private readonly known = new Map<string, MqttDiscoveryConfig>();
   /**
    * What each camera announced, by device and endpoint — **in memory only.**
@@ -104,18 +106,32 @@ export class MqttAdapter implements ProtocolAdapter {
       ...brokerCredentials(this.options),
     });
     this.client = client;
+    const bridges = new MqttBridges(bus, async (topic, payload, retain) => {
+      if (!client.connected) throw new Error('MQTT adapter is not connected');
+      await client.publishAsync(topic, payload, { retain, qos: retain ? 1 : 0 });
+    });
+    this.bridges = bridges;
+    client.on('close', () => bridges.disconnected());
     client.on('message', (topic, payload, packet) => {
       try {
-        this.handleMessage(topic, payload.toString('utf8'), packet.retain);
+        const parts = topic.split('/');
+        if (parts[0] === 'gethome' && parts[1] === 'device' && parts[3] === 'bridge') {
+          bridges.receive(parts[2]!, parts.slice(4), payload.toString('utf8'), packet.retain);
+        } else {
+          this.handleMessage(topic, payload.toString('utf8'), packet.retain);
+        }
       } catch (error) {
-        this.options.log.warn({ err: error, topic }, 'Failed to handle MQTT integration message');
+        // A JSON parse error may contain a fragment of the controller payload.
+        this.options.log.warn({ err: error instanceof Error ? error.name : 'invalid', topic }, 'Failed to handle MQTT integration message');
       }
     });
     // A reconnect means the broker hands every retained message over again —
     // a stale `online` among them, when it was the broker that restarted — so
     // every heartbeat's allowance starts again from it.
     client.on('connect', () => this.heartbeats.restart());
-    await client.subscribeAsync(subscriptionPatterns());
+    // Apply retained app removals before the first snapshot can be adopted.
+    await client.subscribeAsync('gethome/device/+/bridge/+/removed');
+    await client.subscribeAsync([...subscriptionPatterns(), 'gethome/device/+/bridge', 'gethome/device/+/bridge/+', 'gethome/device/+/bridge/+/event/+']);
     this.sweepTimer = setInterval(() => this.sweepQuiet(), HEARTBEAT_SWEEP_MS);
     this.sweepTimer.unref?.();
     this.options.log.info('MQTT integration adapter listening on gethome/#');
@@ -130,6 +146,7 @@ export class MqttAdapter implements ProtocolAdapter {
 
   async execute(externalId: string, endpointId: number, command: HubCommand): Promise<void> {
     if (!this.client) throw new Error('MQTT adapter is not connected');
+    if (this.bridges?.owns(externalId)) return this.bridges.execute(externalId, endpointId, command);
     if (!this.known.has(externalId)) throw new Error(`Unknown MQTT device ${externalId}`);
     await this.client.publishAsync(commandTopic(externalId, endpointId), JSON.stringify(command));
   }
@@ -145,6 +162,10 @@ export class MqttAdapter implements ProtocolAdapter {
    * echo from being a second removal (and a second `device.removed` row).
    */
   async forget(externalId: string): Promise<void> {
+    if (this.bridges?.owns(externalId)) {
+      await this.bridges.forget(externalId);
+      if (externalId.includes('/')) return;
+    }
     const config = this.known.get(externalId);
     this.known.delete(externalId);
     this.cameras.delete(externalId);

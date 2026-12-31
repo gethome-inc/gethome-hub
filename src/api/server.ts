@@ -317,6 +317,7 @@ export interface ApiDeps {
    * subscription the client had no way to know about.
    */
   mqttObserver?: MqttObserver;
+  mqttBridges?: boolean;
   /** Owns the Zigbee join window and its countdown. */
   permitJoin: PermitJoinService;
   /** What the mapping agent did — one row per run. */
@@ -1081,7 +1082,7 @@ export async function buildServer(deps: ApiDeps): Promise<FastifyInstance> {
     // `GET /settings/mqtt`, exactly as before. Read once, at start, for the
     // reason `wifiNetworks` is: the installer writes it and then restarts the
     // hub, and this route must not touch the disk.
-    mqtt: { deviceAccounts: mqttDeviceAccountsCapability },
+    mqtt: { deviceAccounts: mqttDeviceAccountsCapability, ...(deps.mqttBridges ? { bridges: true } : {}) },
     // Additive, and presence is the capability: a hub carrying this block has
     // `/api-keys`, so an app may offer to make a key and an agent may tell the
     // person it is helping that this hub can be given one. `grantable` is what

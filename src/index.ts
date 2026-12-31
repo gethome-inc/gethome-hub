@@ -460,6 +460,7 @@ async function main(): Promise<void> {
     ...(zigbee ? { zigbee } : {}),
     mqttDeviceAccounts,
     ...(mqttObserver ? { mqttObserver } : {}),
+    mqttBridges: !!mqttAdapter,
   });
 
   // Listen *before* the adapters start. Starting them first meant a broker that

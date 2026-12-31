@@ -27,6 +27,7 @@ import {
   mqttDiscoverySchema,
   statePatchSchema,
 } from '../src/schema/index.js';
+import { bridgeStatusSchema } from '../src/adapters/mqtt/bridge.js';
 import { commandTopic, parseTopic } from '../src/adapters/mqtt/convention.js';
 import { readProgram } from '../src/adapters/mqtt/program.js';
 import { readCameraAnnouncement } from '../src/cameras/policy.js';
@@ -399,6 +400,7 @@ describe('the skills, against the schema', () => {
             if (!isCommandType(example.type)) check('command', commandSchema, example, where);
           } else if ('endpoints' in example) check('discovery document', mqttDiscoverySchema, example, where);
           else if ('endpointId' in example) check('endpoint', endpointDescriptorSchema, example, where);
+          else if ('enabled' in example && 'online' in example) check('bridge status', bridgeStatusSchema, example, where);
           else if ('host' in example) {
             // What a program says about itself has a reader rather than a
             // schema, and the reader is lenient — so an example is held to

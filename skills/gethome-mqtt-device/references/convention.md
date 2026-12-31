@@ -292,3 +292,11 @@ gethome/device/<deviceId>/camera           ""   retained   the same, if it annou
 ```
 
 (With `mosquitto_pub`, an empty retained message is `-r -n`.)
+
+## Bridging a controller with several devices
+
+For a vendor protocol use a program that talks to both brokers. Keep settings and credentials out of code and chat. Use a separate account on each side with only the topics needed. First check `GET /api/v1/hub` for `mqtt.bridges: true`. If absent this extension is unavailable.
+
+One service ID owns `gethome/device/<deviceId>/bridge`. Publish retained status there every 30 seconds and on change, e.g. `{"name":"Hall controller","enabled":true,"online":["relay7"]}`. Include an optional `host` for display. Use retained `offline` as the will and on exit. The hub expires a silent service after 90 seconds. Handle power and toggle on the ordinary set topic by pausing or resuming the controller connection and confirming through status. Keep the switch available while paused. Persist the choice locally. Observe deletion on the usual discovery topic.
+
+Under that bridge topic, publish a retained snapshot per stable child ID (the device ID syntax, up to 512 per service). Put the discovery document in `config` and an array of `{endpointId,state}` in `states`. Up to 64 distinct endpoints numbered 0–65535. Only report confirmed state. Keep reachability and transient presses out. Use `<child>/event/<endpointId>` for live events. Listen for live commands at `<child>/set/<endpointId>`, including endpoint 1. Ignore retained commands and never queue writes while disconnected. The hub records explicit app removals with retained `1` at `<child>/removed`. Respect them. Ask before permanently removing a child with an empty retained snapshot.

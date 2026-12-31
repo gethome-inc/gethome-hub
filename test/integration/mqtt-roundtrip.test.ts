@@ -149,6 +149,7 @@ describe.skipIf(!enabled || !handle)('MQTT round-trip (fake Z2M + convention dev
       z2mDataDir: path.join(dataDir, 'zigbee2mqtt'),
       zigbeeEnvFile: path.join(dataDir, 'zigbee.env'),
       mqtt: testBroker(),
+      mqttBridges: true,
       zigbee,
       permitJoin: new PermitJoinService(zigbee, log, () => {}),
       aiRuns: new AiRunLog(db, events),
@@ -256,6 +257,71 @@ describe.skipIf(!enabled || !handle)('MQTT round-trip (fake Z2M + convention dev
     await waitFor(() => observed.some((message) => message.topic === 'gethome/device/pool-pump/set'));
     const set = observed.find((message) => message.topic === 'gethome/device/pool-pump/set')!;
     expect(JSON.parse(set.payload)).toEqual({ type: 'power', on: false });
+  });
+
+  it('routes a controller switch and its independent children through the same API as a phone', async () => {
+    const root = 'gethome/device/e2e-bus/bridge';
+    const child = (id: string) => registry.listDevices().find((device) => device.externalId === `e2e-bus/${id}`);
+    const parent = () => registry.listDevices().find((device) => device.externalId === 'e2e-bus');
+    const report = (name: string, ep: number) => JSON.stringify({
+      config: { name, endpoints: [{ endpointId: ep, deviceKind: 'light', capabilities: ['onOff'], primary: 'onOff' }] },
+      states: [{ endpointId: ep, state: { onOff: true } }],
+    });
+    const status = (enabled: boolean) => fake.publishAsync(root, JSON.stringify({ name: 'Hall controller', host: 'pi.local', enabled, online: ['a', 'b'] }), { retain: true });
+    const send = (deviceId: string, ep: number, on: boolean) => app.inject({
+      method: 'POST', url: `/api/v1/devices/${deviceId}/endpoints/${ep}/commands`, headers: auth(), payload: { type: 'power', on },
+    });
+    await fake.subscribeAsync(`${root}/+/set/+`);
+    try {
+      expect((await app.inject({ method: 'GET', url: '/api/v1/hub' })).json()).toMatchObject({ mqtt: { bridges: true } });
+      await fake.publishAsync(`${root}/a`, report('Hall 1', 2), { retain: true });
+      await status(true);
+      await fake.publishAsync(`${root}/b`, report('Hall 2', 1), { retain: true });
+      await waitFor(() => !!child('a')?.online && !!child('b')?.online && parent()?.endpoints[0]?.state.onOff === true);
+      const [a, b, control] = [child('a')!.id, child('b')!.id, parent()!.id];
+      expect(a).not.toEqual(b);
+      expect((await devices()).find((device) => device.id === control)).toMatchObject({
+        program: { host: 'pi.local', mqttBridge: true },
+      });
+      expect(child('a')?.program).toBeNull();
+      expect((await devices()).find((device) => device.id === a)).toMatchObject({
+        externalId: 'e2e-bus/a', adapter: 'mqtt', endpoints: [{ endpointId: 2, state: { onOff: true } }],
+      });
+      observed.length = 0;
+      expect((await send(a, 2, false)).statusCode).toBe(202);
+      await waitFor(() => observed.some(({ topic }) => topic === `${root}/a/set/2`));
+      expect(observed.filter(({ topic }) => topic.startsWith(root))).toEqual([
+        { topic: `${root}/a/set/2`, payload: '{"type":"power","on":false}' },
+      ]);
+      expect((await send(control, 1, false)).statusCode).toBe(202);
+      await waitFor(() => observed.some(({ topic }) => topic === 'gethome/device/e2e-bus/set'));
+      await status(false);
+      await waitFor(() => child('a')?.online === false && child('b')?.online === false && parent()?.endpoints[0]?.state.onOff === false);
+      expect((await send(a, 2, true)).statusCode).toBe(409);
+      await fake.publishAsync(`${root}/a`, report('Hall 1', 2).replace('"onOff":true', '"onOff":false'));
+      await fake.publishAsync(`${root}/bad`, report('Invalid endpoint', 65536));
+      expect((await send(control, 1, true)).statusCode).toBe(202);
+      await status(true);
+      await waitFor(() => !!child('a')?.online && !!child('b')?.online);
+      expect([child('a')!.id, child('b')!.id]).toEqual([a, b]);
+      expect(child('a')?.endpoints[0]?.state.onOff).toBe(true);
+      expect(child('bad')).toBeUndefined();
+      await fake.publishAsync(root, 'offline', { retain: true });
+      await waitFor(() => !child('a')?.online && !child('b')?.online && !parent()?.online);
+      expect((await send(control, 1, true)).statusCode).toBe(409);
+      await status(true);
+      await waitFor(() => parent()?.online === true);
+      await registry.removeDevice(a);
+      await fake.publishAsync(`${root}/a`, report('Hall 1', 2), { retain: true });
+      await registry.removeDevice(control);
+      await waitFor(() => !parent() && child('b')?.online === false);
+      expect(child('b')?.id).toBe(b);
+      await fake.publishAsync(`${root}/b`, '', { retain: true });
+      await waitFor(() => !child('b'));
+      expect(child('a')).toBeUndefined();
+    } finally {
+      for (const suffix of ['/a', '/b', '/a/removed', '']) await fake.publishAsync(root + suffix, '', { retain: true });
+    }
   });
 
   it('tracks availability topics', async () => {

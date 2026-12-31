@@ -183,3 +183,7 @@ for the span asked, so read it rather than assuming five minutes. Kinds
 recorded: `temperature`, `humidity`, `illuminance`, `pressure`, `co2`, `pm25`,
 `flow`, `power`, `battery`, `thermostatTemperature`; about a week is kept. A hub
 without history has no `history` block on `GET /api/v1/hub`.
+
+## MQTT controllers
+
+A hub with `mqtt.bridges` on `GET /api/v1/hub` can expose a program with `program.mqttBridge: true` as a switch and each of its devices separately. Use hub UUIDs for commands. A child has an MQTT external ID of the form `service/child`. Switching off the controller disconnects the whole integration and leaves physical loads as they are. Explain the scope before offering that command. An offline child cannot receive commands. After resuming, wait for fresh readings.

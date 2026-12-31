@@ -101,13 +101,18 @@ export function deviceWire(
       ? { offlineElsewhere: view.namesNetworks === true ? { network: elsewhere.network } : {} }
       : {}),
     // **Presence is the answer** again: only a device that said it is a
-    // program — on its own MQTT topic, `adapters/mqtt/program.ts` — carries
+    // program, through its program topic or its bridge status, carries
     // the key, so the wire of every other device is what it was. `host` is
     // the computer it named, left out when it named none, which makes `{}` a
     // whole answer. Built key by key rather than passed through, so the
     // object grows here on purpose and never by accident.
     ...(device.program !== null
-      ? { program: { ...(device.program.host !== undefined ? { host: device.program.host } : {}) } }
+      ? {
+          program: {
+            ...(device.program.host !== undefined ? { host: device.program.host } : {}),
+            ...(device.program.mqttBridge ? { mqttBridge: true } : {}),
+          },
+        }
       : {}),
     // **Presence is the capability once more**: only a device with panels
     // carries the key, so the wire of every other device is byte-for-byte what
