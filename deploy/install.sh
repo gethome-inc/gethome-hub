@@ -1508,7 +1508,9 @@ UNIT
 # calls `deploy/wifi-watchdog.sh` (installed as `/usr/local/lib/gethome-wifi-
 # watchdog.sh`), which after five minutes with no answer from anything while
 # NetworkManager says the hub is connected reloads the radio's driver, and five
-# minutes after that restarts the machine. It is called with no interface on a
+# minutes after that restarts the machine. It also watches the local gateway
+# separately so that brief replies between outages need not hide a bad link.
+# It is called with no interface on a
 # round with no default route, because that is what a reload that did not help
 # looks like. That file says why, and what keeps it from acting on a hub that
 # is fine.
@@ -1593,8 +1595,9 @@ keep_wifi_reachable() {
 #    broadcast, which is the question that goes missing;
 #  - and last, whether anything answered at all. After five minutes in which
 #    nothing has while NetworkManager says this hub is connected, the
-#    watchdog reloads the radio's driver, then restarts the machine; its own
-#    file says why, and what keeps it from acting on a hub that is fine.
+#    watchdog reloads the radio's driver, then restarts the machine. Repeated
+#    shorter losses of the gateway can prompt a rejoin of the current network.
+#    Its own file says what keeps it from acting on a hub that is fine.
 # Neighbours the kernel has given up on are remembered for a day and asked
 # about the same way every two minutes, at the address they had, so a phone
 # that comes home is known again before anybody opens the app. Nothing is ever
