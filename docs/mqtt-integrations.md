@@ -416,6 +416,7 @@ Let `B` stand for `gethome/device/<serviceId>/bridge`. The service and each chil
 | Topic | Publisher | Payload |
 | --- | --- | --- |
 | `B` | bridge, retained | `{"name":"Utility controller","host":"pi.local","enabled":true,"online":["relay7"]}` every 30 seconds and after changes. The host is optional. Set the last will to `offline` and send it at shutdown. |
+| `gethome/device/<serviceId>/bridge-info` | hub, retained | The hub saves the name and optional host from a valid status here. When the will replaces the status with `offline`, the hub can still identify the controller after a restart. Leave this topic to the hub. |
 | `B/relay7` | bridge, retained | One complete child snapshot, as below. Publish an empty retained payload only for permanent deletion. |
 | `B/relay7/set/1` | hub, live | Canonical JSON command for child endpoint 1. Always include the endpoint. |
 | `B/relay7/event/1` | bridge, live | A single event object, e.g. `{"button":"top","gesture":"single"}`, only for a device with that capability. |
@@ -438,4 +439,4 @@ A snapshot contains the ordinary discovery document and current canonical state 
 
 The hub accepts up to 512 children per bridge and up to 64 distinct endpoints per child, numbered 0 through 65535. Leave `reachable` and transient events out of snapshots. Use real feedback for state. Drop retained commands and never replay commands across a disconnect.
 
-The controller is a program with a switch on endpoint 1. With `enabled:false` the switch remains online, children stay in their rooms offline, and child commands and presses cannot pass. With a stopped program the switch goes offline too. The hub expires a silent controller after 90 seconds. Disconnecting an integration does not change the physical state of its loads. Deleting the controller clears its retained status and the usual discovery topic. Its children stay offline with their history until individually removed or the service returns. A service should honor deletion on its own discovery topic as described above.
+The controller is a program with a switch on endpoint 1. With `enabled:false` the switch remains online, children stay in their rooms offline, and child commands and presses cannot pass. With a stopped program the switch goes offline too. The hub expires a silent controller after 90 seconds. Disconnecting an integration does not change the physical state of its loads. Deleting the controller clears its retained status, the saved identity and the usual discovery topic. Its children stay offline with their history until individually removed or the service returns. A service should honor deletion on its own discovery topic as described above.

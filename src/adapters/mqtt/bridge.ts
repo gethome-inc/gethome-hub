@@ -6,7 +6,12 @@ import { commandTopic, DEVICE_ID_PATTERN, MQTT_NAMESPACE } from './convention.js
 // One service owns only gethome/device/<service>/... . A slash cannot occur
 // in either id, so a child never shadows a standalone device or a sibling.
 const key = z.string().regex(DEVICE_ID_PATTERN);
-export const bridgeStatusSchema = z.object({ name: z.string().min(1).max(120), host: z.string().min(1).max(120).optional(), enabled: z.boolean(), online: z.array(key).max(512) }).strict();
+const bridgeInfoSchema = z.object({
+  name: z.string().min(1).max(120),
+  host: z.string().min(1).max(120).optional(),
+}).strict();
+type BridgeInfo = z.infer<typeof bridgeInfoSchema>;
+export const bridgeStatusSchema = bridgeInfoSchema.extend({ enabled: z.boolean(), online: z.array(key).max(512) });
 const snapshot = z.object({
   config: mqttDiscoverySchema,
   states: z.array(z.object({ endpointId: z.number().int().nonnegative(), state: statePatchSchema }).strict()).max(64),
@@ -21,7 +26,23 @@ const snapshot = z.object({
 
 type Publish = (topic: string, payload: string, retain: boolean) => Promise<void>;
 type Child = { config: string; endpoints: Set<number>; online: boolean };
-type Controller = { name?: string; host?: string | undefined; enabled?: boolean; connected?: boolean; online: Set<string>; children: Map<string, Child>; timer?: NodeJS.Timeout };
+type Controller = {
+  announced?: BridgeInfo;
+  retainedInfo?: BridgeInfo;
+  enabled?: boolean;
+  connected?: boolean;
+  online: Set<string>;
+  children: Map<string, Child>;
+  timer?: NodeJS.Timeout;
+};
+
+function infoTopic(service: string): string {
+  return `${MQTT_NAMESPACE}/device/${service}/bridge-info`;
+}
+
+function sameInfo(previous: BridgeInfo | undefined, info: BridgeInfo): boolean {
+  return previous?.name === info.name && previous.host === info.host;
+}
 
 function bridgeTopic(externalId: string): string | undefined {
   const [service, child, ...rest] = externalId.split('/');
@@ -55,7 +76,45 @@ export class MqttBridges {
 
   disconnected(): void {
     for (const [service, controller] of this.controllers) {
-      this.offline(service, controller);
+      delete controller.retainedInfo;
+      if (controller.connected !== undefined) this.offline(service, controller);
+    }
+  }
+
+  private announce(service: string, controller: Controller, info: BridgeInfo): void {
+    if (sameInfo(controller.announced, info)) return;
+    controller.announced = info;
+    this.bus.deviceUpserted({
+      adapter: 'mqtt', externalId: service, suggestedName: info.name, model: 'MQTT controller',
+      program: { mqttBridge: true, ...(info.host ? { host: info.host } : {}) },
+      endpoints: [{ endpointId: 1, deviceKind: 'appliance', capabilities: ['onOff'], primary: 'onOff' }],
+    });
+  }
+
+  // The will overwrites the status with "offline". Keep just the identity
+  // separately, never a second copy of the switch state or online children.
+  private saveInfo(service: string, controller: Controller, info?: BridgeInfo): void {
+    if (info && sameInfo(controller.retainedInfo, info)) return;
+    if (info) controller.retainedInfo = info;
+    else delete controller.retainedInfo;
+    void this.publish(infoTopic(service), info ? JSON.stringify(info) : '', true).catch(() => {
+      // Retry on the next status unless a newer one has already arrived.
+      if (controller.retainedInfo === info) delete controller.retainedInfo;
+      this.bus.activity({ kind: 'mqtt.error', message: `Could not retain MQTT controller information for "${service}".` });
+    });
+  }
+
+  restoreInfo(service: string, payload: string): void {
+    if (!DEVICE_ID_PATTERN.test(service) || !payload || payload.length > 4096) return;
+    if (!this.controllers.has(service) && this.controllers.size >= 512) return;
+    const info = bridgeInfoSchema.parse(JSON.parse(payload));
+    const controller = this.controller(service);
+    if (controller.connected || controller.retainedInfo) return;
+    controller.retainedInfo = info;
+    // Either replay order is valid. Metadata alone must never add a device.
+    if (controller.connected === false && !controller.announced) {
+      this.announce(service, controller, info);
+      this.bus.reachabilityChanged('mqtt', service, false);
     }
   }
 
@@ -64,29 +123,29 @@ export class MqttBridges {
     if (!this.controllers.has(service) && this.controllers.size >= 512) return;
     const [id, leaf, ep] = parts;
     if (parts.length === 0) {
-      if (payload === 'offline' || !payload) {
+      if (!payload) {
         const existing = this.controllers.get(service);
-        if (existing) this.offline(service, existing);
-        else this.bus.reachabilityChanged('mqtt', service, false);
-        if (!payload) {
-          this.controllers.delete(service);
-          this.bus.deviceRemoved('mqtt', service);
+        if (existing) {
+          this.offline(service, existing);
+          if (existing.retainedInfo) this.saveInfo(service, existing);
         }
+        this.controllers.delete(service);
+        this.bus.deviceRemoved('mqtt', service);
+        return;
+      }
+      if (payload === 'offline') {
+        const controller = this.controller(service);
+        if (!controller.announced && controller.retainedInfo) this.announce(service, controller, controller.retainedInfo);
+        this.offline(service, controller);
         return;
       }
       const { name, host, enabled, online } = bridgeStatusSchema.parse(JSON.parse(payload));
       const controller = this.controller(service);
       // The controller is itself a normal switch. Even a phone from
       // before bridges can pause the whole integration without deleting it.
-      if (controller.name !== name || controller.host !== host) {
-        controller.host = host;
-        controller.name = name;
-        this.bus.deviceUpserted({
-          adapter: 'mqtt', externalId: service, suggestedName: name, model: 'MQTT controller',
-          program: { mqttBridge: true, ...(host ? { host } : {}) },
-          endpoints: [{ endpointId: 1, deviceKind: 'appliance', capabilities: ['onOff'], primary: 'onOff' }],
-        });
-      }
+      const info = { name, host };
+      this.announce(service, controller, info);
+      this.saveInfo(service, controller, info);
       if (!controller.connected) this.bus.reachabilityChanged('mqtt', service, true);
       if (!controller.connected || controller.enabled !== enabled) {
         this.bus.stateChanged('mqtt', service, 1, { onOff: enabled });
@@ -156,7 +215,8 @@ export class MqttBridges {
   }
 
   owns(externalId: string): boolean {
-    return !!bridgeTopic(externalId) || this.controllers.has(externalId);
+    const controller = this.controllers.get(externalId);
+    return !!bridgeTopic(externalId) || controller?.connected !== undefined || !!controller?.children.size;
   }
 
   async execute(externalId: string, endpointId: number, command: HubCommand): Promise<void> {
@@ -180,7 +240,11 @@ export class MqttBridges {
       // App removal withdraws the controller and disconnects its children.
       // They keep their own history and can be removed independently.
       const controller = this.controllers.get(externalId);
-      if (controller) this.offline(externalId, controller);
+      if (controller) {
+        this.offline(externalId, controller);
+        await this.publish(infoTopic(externalId), '', true);
+        delete controller.retainedInfo;
+      }
       await this.publish(`gethome/device/${externalId}/bridge`, '', true);
       return;
     }

@@ -117,6 +117,9 @@ export class MqttAdapter implements ProtocolAdapter {
         const parts = topic.split('/');
         if (parts[0] === 'gethome' && parts[1] === 'device' && parts[3] === 'bridge') {
           bridges.receive(parts[2]!, parts.slice(4), payload.toString('utf8'), packet.retain);
+        } else if (parts[0] === 'gethome' && parts[1] === 'device' && parts[3] === 'bridge-info' && parts.length === 4) {
+          // Only replay from the broker matters. Ignore our own live echoes.
+          if (packet.retain) bridges.restoreInfo(parts[2]!, payload.toString('utf8'));
         } else {
           this.handleMessage(topic, payload.toString('utf8'), packet.retain);
         }
@@ -129,8 +132,8 @@ export class MqttAdapter implements ProtocolAdapter {
     // a stale `online` among them, when it was the broker that restarted — so
     // every heartbeat's allowance starts again from it.
     client.on('connect', () => this.heartbeats.restart());
-    // Apply retained app removals before the first snapshot can be adopted.
-    await client.subscribeAsync('gethome/device/+/bridge/+/removed');
+    // Load cached identities and apply removals before the first snapshots.
+    await client.subscribeAsync(['gethome/device/+/bridge/+/removed', 'gethome/device/+/bridge-info']);
     await client.subscribeAsync([...subscriptionPatterns(), 'gethome/device/+/bridge', 'gethome/device/+/bridge/+', 'gethome/device/+/bridge/+/event/+']);
     this.sweepTimer = setInterval(() => this.sweepQuiet(), HEARTBEAT_SWEEP_MS);
     this.sweepTimer.unref?.();

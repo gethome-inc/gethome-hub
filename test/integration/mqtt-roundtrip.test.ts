@@ -309,6 +309,18 @@ describe.skipIf(!enabled || !handle)('MQTT round-trip (fake Z2M + convention dev
       await fake.publishAsync(root, 'offline', { retain: true });
       await waitFor(() => !child('a')?.online && !child('b')?.online && !parent()?.online);
       expect((await send(control, 1, true)).statusCode).toBe(409);
+
+      // The will has replaced the complete status. Restart without the
+      // service, so only the broker can tell the registry this is a bridge.
+      await registry.stop();
+      await registry.start();
+      await waitFor(() => parent()?.program?.mqttBridge === true, 8000, 'offline controller identity');
+      expect((await devices()).find((device) => device.id === control)).toMatchObject({
+        online: false, program: { host: 'pi.local', mqttBridge: true },
+      });
+      expect([child('a')?.online, child('b')?.online]).toEqual([false, false]);
+      expect((await send(control, 1, true)).statusCode).toBe(409);
+
       await status(true);
       await waitFor(() => parent()?.online === true);
       await registry.removeDevice(a);
@@ -320,7 +332,7 @@ describe.skipIf(!enabled || !handle)('MQTT round-trip (fake Z2M + convention dev
       await waitFor(() => !child('b'));
       expect(child('a')).toBeUndefined();
     } finally {
-      for (const suffix of ['/a', '/b', '/a/removed', '']) await fake.publishAsync(root + suffix, '', { retain: true });
+      for (const suffix of ['/a', '/b', '/a/removed', '-info', '']) await fake.publishAsync(root + suffix, '', { retain: true });
     }
   });
 

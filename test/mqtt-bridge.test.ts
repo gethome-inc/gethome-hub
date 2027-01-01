@@ -21,6 +21,70 @@ function setup() {
 
 afterEach(() => { vi.useRealTimers(); });
 
+it.each(['info first', 'offline first'])('restores only the stopped controller identity on replay (%s)', async (order) => {
+  const { bridges, bus, output } = setup();
+  const info = () => bridges.restoreInfo('one', '{"name":"Hall","host":"pi.local"}');
+  const offline = () => bridges.receive('one', [], 'offline', true);
+  if (order === 'info first') info();
+  else offline();
+  expect(bus.deviceUpserted).not.toHaveBeenCalled();
+  if (order === 'info first') offline();
+  else info();
+  expect(bus.deviceUpserted).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    externalId: 'one', suggestedName: 'Hall', program: { mqttBridge: true, host: 'pi.local' },
+  }));
+  expect(bus.reachabilityChanged).toHaveBeenLastCalledWith('mqtt', 'one', false);
+  expect(bus.reachabilityChanged).not.toHaveBeenCalledWith('mqtt', 'one', true);
+  expect(bus.stateChanged).not.toHaveBeenCalled();
+  await expect(bridges.execute('one', 1, { type: 'toggle' })).rejects.toThrow('unavailable');
+  expect(output).not.toHaveBeenCalled();
+});
+
+it('retains only changed identity, ignores late replay and clears it on removal', async () => {
+  const { bridges, bus, output, status } = setup();
+  const topic = 'gethome/device/one/bridge-info';
+  const info = { name: 'Hall', host: 'pi.local' };
+  bridges.receive('one', [], JSON.stringify({ ...info, enabled: true, online: ['pad'] }), false);
+  bridges.receive('one', [], JSON.stringify({ ...info, enabled: false, online: [] }), false);
+  expect(output).toHaveBeenCalledExactlyOnceWith(topic, JSON.stringify(info), true);
+  status('one');
+  bridges.restoreInfo('one', JSON.stringify(info));
+  bridges.receive('one', [], 'offline', false);
+  expect(output).toHaveBeenCalledTimes(2);
+  expect(output).toHaveBeenLastCalledWith(topic, '{"name":"Hall"}', true);
+  expect(bus.deviceUpserted).toHaveBeenLastCalledWith(expect.objectContaining({ program: { mqttBridge: true } }));
+  await bridges.forget('one');
+  expect(output).toHaveBeenCalledWith(topic, '', true);
+  bridges.receive('one', [], '', false);
+  bus.deviceUpserted.mockClear();
+  bridges.receive('one', [], 'offline', true);
+  expect(bus.deviceUpserted).not.toHaveBeenCalled();
+});
+
+it('does not discover an orphaned identity or let it supply reachability', () => {
+  const { bridges, bus, output, status } = setup();
+  expect(() => bridges.restoreInfo('one', '{"name":"Hall","online":["pad"]}')).toThrow();
+  bridges.restoreInfo('one', '{"name":"Hall"}');
+  expect(bridges.owns('one')).toBe(false);
+  expect(bus.deviceUpserted).not.toHaveBeenCalled();
+  status('one');
+  expect(output).not.toHaveBeenCalled();
+  bridges.receive('one', [], '', false);
+  expect(output).toHaveBeenCalledExactlyOnceWith('gethome/device/one/bridge-info', '', true);
+});
+
+it('retries a failed retained write on the next heartbeat without rediscovering the switch', async () => {
+  const { bus, output, status } = setup();
+  output.mockRejectedValueOnce(new Error('disconnected'));
+  status('one');
+  await Promise.resolve();
+  expect(bus.activity).toHaveBeenCalledOnce();
+  status('one');
+  status('one');
+  expect(output).toHaveBeenCalledTimes(2);
+  expect(bus.deviceUpserted).toHaveBeenCalledOnce();
+});
+
 it('expires a stale retained status independently of other controllers with the same child key', async () => {
   const { bridges, bus, status, announce } = setup();
   status('one');
