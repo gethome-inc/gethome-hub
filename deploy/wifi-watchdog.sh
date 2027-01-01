@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
-# GetHome Hub — put the hub back on the network when it is connected to Wi-Fi
-# and nothing on the network answers it any more.
+# GetHome Hub — sustained or intermittent loss of traffic over Wi-Fi.
 #
 #   wifi-watchdog.sh [IFACE]
 #
 # Run as root by the Wi-Fi keep-alive (`keep_wifi_reachable` in install.sh) at
 # the end of each of its 20-second rounds: with the interface carrying the
-# default route, or with none when there is no default route. On a hub whose
-# network works it reads one table and exits.
+# default route, or with none when there is no default route. On a working
+# network it reads local state only. The keep-alive already probes neighbours.
 #
 # ── Why ─────────────────────────────────────────────────────────────────────
 #
@@ -70,7 +69,7 @@
 #     never one that has been up for less than an hour, so it happens at most
 #     once an hour. A radio with another driver goes straight to the restart.
 #
-# **Not a re-join.** Re-joining the network (`nmcli connection up` on the
+# **No re-join during a blackout.** Re-joining the network (`nmcli connection up` on the
 # connection already up) is cheaper — 2.5 s on that board — but an activation
 # needs the very path that has stopped: the 4-way handshake runs in
 # wpa_supplicant (this firmware has no supplicant of its own; FWSUP is not
@@ -122,6 +121,7 @@ IFACE="${1:-}"
 # alive's own name for its memory, so the two agree without being told.
 NET_DIR="${GETHOME_NET_DIR:-/sys/class/net}"
 STATE="${GETHOME_WATCHDOG_STATE:-/run/gethome-wifi-watchdog}"
+WINDOW="$STATE.window"
 NEIGHBOURS="${GETHOME_NEIGH_STATE:-/run/gethome-wifi-neighbours}"
 UPTIME="${GETHOME_UPTIME:-/proc/uptime}"
 MODULES="${GETHOME_SYS_MODULE:-/sys/module}"
@@ -136,6 +136,7 @@ NOTE_AFTER=120     # say so, with the counters, once
 ACT_AFTER=300      # reload the radio's driver
 RESTART_AFTER=300  # after the reload, restart the machine
 UP_AT_LEAST=3600   # but never one that has been up for less than an hour
+REJOIN_INTERVAL=3600  # even a rejected request costs the full hour
 
 # One line in the journal per thing it did or saw.
 note() {
@@ -166,6 +167,156 @@ nm_connected() {
   # `connected` alone: `connected (externally)` is a device NetworkManager does
   # not manage, and one that somebody else runs is theirs to fix.
   [[ "$(LC_ALL=C nmcli -g GENERAL.STATE device show "$IFACE" 2>/dev/null)" == "100 (connected)" ]]
+}
+
+# On a Zero 2 W, repeated gaps of 142–162 s came with two expired DHCP
+# leases. Even one reachable peer resets the blackout timer, so keep a
+# separate history for the local router. Never base this on a particular
+# phone, a cloud service, or whether the router accepts ICMP.
+gateway_profile() {
+  local info state uuid address
+  info="$(LC_ALL=C nmcli -w 4 -g GENERAL.STATE,GENERAL.CON-UUID,IP4.GATEWAY device show "$IFACE" 2>/dev/null)" || return 1
+  { read -r state && read -r uuid && read -r address; } <<< "$info" || return 1
+  [[ "$state" == "100 (connected)" && "$uuid" =~ ^[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$ ]] || return 1
+  [[ "$address" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ && "$address" != 0.0.0.0 ]] || return 1
+  printf '%s %s %s' "$IFACE" "$uuid" "$address"
+}
+
+# Root-only, one line in /run. Keep the cooldown even when a profile changes.
+# The original six-field file stays readable by older releases on rollback.
+save_window() {
+  ( umask 077
+    printf '%s %s %s %s %s %s %s %s\n' "$attempt" "$sampled" "$phase" "$device" "$profile" "$gateway" "$mac" "$history" > "$WINDOW.new" &&
+      mv -f "$WINDOW.new" "$WINDOW"
+  ) 2>/dev/null
+}
+
+# Only touch the current automatic DHCP connection, outside maintenance.
+can_rejoin() {
+  local route services settings
+  route="$(ip -4 route show default dev "$IFACE" 2>/dev/null)" || return 1
+  [[ "$route " == "default via $gateway "* ]] || return 1
+  # A oneshot is 'activating' for the duration of its work. systemctl can
+  # separate units with a blank line, depending on its version.
+  services="$(systemctl show -p ActiveState --value gethome-update.service gethome-wifi.service 2>/dev/null)" || return 1
+  [[ "$services" == $'inactive\ninactive' || "$services" == $'inactive\n\ninactive' ]] || return 1
+  settings="$(LC_ALL=C nmcli -w 4 -g connection.autoconnect,connection.type,ipv4.method connection show uuid "$profile" 2>/dev/null)" || return 1
+  [[ "$settings" == $'yes\n802-11-wireless\nauto' ]] || return 1
+  [[ "$(gateway_profile)" == "$device $profile $gateway" ]]
+}
+
+# Ask the same gateway at its last confirmed link address, the way the
+# keep-alive asks a stale neighbour. Only a completed FAILED probe counts.
+# A route change, an error, or a probe still in progress all veto the action.
+recheck_gateway() {
+  local result
+  can_rejoin || return 1
+  ip neigh replace "$gateway" lladdr "$mac" nud probe dev "$IFACE" 2>/dev/null || return 1
+  sleep 4 || return 1
+  result="$(ip -4 neigh show "$gateway" dev "$IFACE" 2>/dev/null)" || return 1
+  read -r result <<< "$result"  # iproute2 may leave a trailing space
+  if [[ "$result" == *" REACHABLE" ]]; then
+    # One late reply vetoes this attempt without erasing the earlier losses.
+    if [[ "$phase" == watch ]]; then
+      note "Gateway on $IFACE answered the fresh recheck. Leaving Wi-Fi connected."
+      phase=rechecked
+    fi
+    history="${history%?}o"
+    return 1
+  fi
+  [[ "$result" == "$gateway "* && "$result" == *" FAILED" ]] || return 1
+  can_rejoin
+}
+
+# Pass the time since ANY neighbour last answered. Every sample here is
+# about the router alone. A missing entry can just mean cache eviction, so
+# even a long history of misses cannot trigger a rejoin without rechecking.
+watch_gateway() {
+  local quiet_for="$1" attempt=0 sampled=0 phase=idle device=- profile=- gateway=- mac=- history=-
+  local current="" entry addr ll link rest failed summary
+  if [[ -r "$WINDOW" ]]; then
+    read -r attempt sampled phase device profile gateway mac history < "$WINDOW" || history=""
+    if ! [[ "$attempt" =~ ^(0|[1-9][0-9]{0,9})$ && "$sampled" =~ ^(0|[1-9][0-9]{0,9})$ &&
+            "$phase" =~ ^(idle|watch|rechecked|pending|delayed)$ && "$mac" =~ ^([0-9a-f]{2}:){5}[0-9a-f]{2}$ &&
+            "$history" =~ ^[ox.]{1,30}$ ]] || (( attempt > now || sampled > now )); then
+      attempt=0 sampled=0 phase=idle history=-
+    fi
+  fi
+  if [[ "$phase" == pending ]] && (( now - attempt >= 120 )); then
+    note "Gateway recovery still unconfirmed $((now - attempt)) s after requesting a Wi-Fi rejoin on $device."
+    phase=delayed
+    save_window || return 0
+  fi
+  if [[ -n "$IFACE" ]]; then current="$(gateway_profile)" || current=""; fi
+  if [[ -z "$current" || "$current" != "$device $profile $gateway" ]] || (( sampled == 0 || now - sampled > 50 )); then
+    # Do not carry evidence over a roam, loss of route or monitoring gap.
+    # Keep a pending result across the brief loss of route during activation.
+    if [[ -n "$current" && "$current" != "$device $profile $gateway" || "$phase" == watch || "$phase" == rechecked ]]; then
+      phase=idle
+    fi
+    if [[ "$history" != - && "$sampled" != 0 ]]; then
+      sampled=0 history=.
+      save_window || return 0
+    fi
+    history=-
+  elif (( now - sampled < 20 )); then
+    return 0
+  fi
+  [[ -n "$current" ]] || return 0
+  read -r device profile gateway <<< "$current"
+  entry="$(ip -4 neigh show "$gateway" dev "$IFACE" 2>/dev/null)" || return 0
+  read -r entry <<< "$entry"
+  read -r addr ll link rest <<< "$entry"
+  if [[ "$addr" == "$gateway" && "$ll" == lladdr && "$rest" == REACHABLE && "$link" =~ ^([0-9a-f]{2}:){5}[0-9a-f]{2}$ ]]; then
+    if [[ "$mac" != "$link" || "$history" == - ]]; then history=""; fi
+    mac="$link" history="${history}o"
+  elif [[ "$history" == - ]]; then
+    return 0  # This router has never answered on this connection.
+  elif [[ -z "$entry" || "$addr" == "$gateway" && "$entry" == *" FAILED" ]]; then
+    history="${history}x"
+  else
+    history="${history}."  # STALE, DELAY, PROBE and INCOMPLETE are inconclusive.
+  fi
+  sampled="$now"
+  if (( ${#history} > 30 )); then history="${history: -30}"; fi
+  failed="${history//[^x]/}"
+  summary="${#failed} of ${#history} checks missed the gateway on $IFACE (recent=$history)"
+
+  if [[ "$phase" == pending || "$phase" == delayed ]]; then
+    if [[ "$history" == *ooo ]]; then
+      note "Gateway recovery confirmed on $IFACE by three consecutive checks, $((now - attempt)) s after the rejoin request."
+      phase=idle
+    fi
+  elif [[ "$phase" == idle ]] && (( ${#failed} >= 5 )); then
+    note "Intermittent Wi-Fi: $summary. Monitoring for repeated loss."
+    phase=watch
+  elif [[ -z "$failed" && "$phase" != idle ]]; then
+    note "Gateway on $IFACE has had no misses in the last ${#history} checks."
+    phase=idle
+  fi
+
+  # Ten misses in the last thirty rounds (~10 minutes), including two of
+  # the last three and this one. Require an answer within three minutes:
+  # long enough to cover the observed 142–162 s gaps, shorter than the
+  # minimum ten failed rounds take (200 s) during a continuous blackout.
+  if (( ${#failed} >= 10 && quiet_for < 180 && now >= 600 &&
+        (attempt == 0 || now - attempt >= REJOIN_INTERVAL) )) &&
+      [[ "$history" == *xx || "$history" == *x?x ]] && recheck_gateway; then
+    attempt="$(clock)" || return 0
+    phase=pending history=.
+    # Commit the rate limit before asking. Never disconnect first, edit a
+    # profile, or wait for DHCP in the keep-alive loop.
+    save_window || return 0
+    note "Intermittent Wi-Fi: $summary and a fresh probe failed. Rejoining the active Wi-Fi profile."
+    evidence "Before rejoining"
+    if ! LC_ALL=C nmcli -w 0 connection up uuid "$profile" ifname "$IFACE" >/dev/null 2>&1; then
+      note "Wi-Fi rejoin request failed on $IFACE. No further rejoin for $REJOIN_INTERVAL s."
+      phase=watch
+    else
+      return 0
+    fi
+  fi
+  save_window || true
 }
 
 # Ask every neighbour the keep-alive remembers, at the link address it had, by
@@ -323,11 +474,19 @@ save() {
 # The network answers again: say so, with the step that came before it, and
 # restart the hub if the interface it listens on was replaced in the meantime.
 back() {
-  local how="$1" last
+  local how="$1" last requested phase device
   case "$rung" in
     1) last="reloading the Wi-Fi driver, $((now - rung_at)) s before" ;;
     2) last="asking for a restart that did not happen, $((now - rung_at)) s before" ;;
-    *) last="none" ;;
+    *)
+      last="none"
+      # A rejoin can fall between the two-minute warning and this reply
+      # without ever advancing the driver/reboot ladder.
+      if [[ -r "$WINDOW" ]] && read -r requested _ phase device _ < "$WINDOW" &&
+          [[ "$device" == "$IFACE" && "$phase" =~ ^(pending|delayed)$ && "$requested" =~ ^[1-9][0-9]{0,9}$ ]] &&
+          (( requested >= alive_at && requested <= now )); then
+        last="requesting a Wi-Fi rejoin, $((now - requested)) s before"
+      fi ;;
   esac
   note "The network answers this hub over $IFACE again, $((now - alive_at)) s after it last did${how}. Last step taken: $last."
   evidence "Back"
@@ -362,21 +521,27 @@ if (( reloaded > 0 )) && [[ -n "$about" && ! -e "$NET_DIR/$about" ]] && radio_ba
   about="$radio"
 fi
 
-# No default route. Only a silence this has already taken a step over is still
-# its business: a reload that left NetworkManager unable to finish connecting
-# looks exactly like this.
+# No route breaks the sampling window. Only an earlier driver reload can
+# require further action without a route.
 if [[ -z "$IFACE" ]]; then
-  (( rung > 0 )) || exit 0
+  if (( rung == 0 )); then
+    watch_gateway 0
+    exit 0
+  fi
   IFACE="$about"
 fi
 [[ -n "$IFACE" && "$IFACE" != */* && "$IFACE" != .* ]] || exit 0
 # Wi-Fi only, by either of the markers install.sh's `lan_wifi_iface` accepts:
 # a hub that moved to a cable keeps its keep-alive, and has no radio to restart.
-[[ -d "$NET_DIR/$IFACE/wireless" || -e "$NET_DIR/$IFACE/phy80211" ]] || exit 0
+if [[ ! -d "$NET_DIR/$IFACE/wireless" && ! -e "$NET_DIR/$IFACE/phy80211" ]]; then
+  IFACE="" watch_gateway 0
+  exit 0
+fi
 # A memory about another interface is no memory of this one.
 [[ "$about" == "$IFACE" ]] || { alive_at="" rung=0 rung_at=0 noted=0 reloaded=0; }
 
 if answered; then
+  if (( rung == 0 )); then watch_gateway 0; fi
   if (( rung > 0 || noted > 0 )); then
     back ""
   else
@@ -388,6 +553,7 @@ fi
 
 [[ -n "$alive_at" ]] || exit 0
 quiet=$((now - alive_at))
+if (( rung == 0 && quiet < ACT_AFTER )); then watch_gateway "$quiet"; fi
 (( quiet >= NOTE_AFTER )) || exit 0
 
 if (( rung == 0 )); then
