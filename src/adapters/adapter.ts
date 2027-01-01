@@ -31,6 +31,8 @@ export interface DeviceRecognition {
  * whole answer — a program, on a computer it didn't name. It will grow.
  */
 export interface DeviceProgram {
+  /** The power control pauses the program's whole MQTT integration. */
+  mqttBridge?: true;
   /** The computer it runs on, by name, for people to read — never an address the hub connects to. */
   host?: string;
 }

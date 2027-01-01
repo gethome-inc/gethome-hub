@@ -406,3 +406,37 @@ an API key instead ([MQTT or the API?](#connecting)).
   publish and subscribe under its own id only. If it must watch another device
   or a Zigbee sensor, it is not a device on this convention any more but
   software using the home, and wants an [API key](api.md#api-keys).
+
+## Existing controllers with several devices
+
+Check for `mqtt.bridges: true` on `GET /api/v1/hub` before deploying. A bridge is a program that translates another broker's native protocol into the home convention. It uses one service account, even when the devices behind it need independent names, rooms, permissions, commands and history. Keep the original broker credentials in the program's deployment settings. The hub never needs them.
+
+Let `B` stand for `gethome/device/<serviceId>/bridge`. The service and each child key have the same syntax as a normal device ID. Keep both stable. The registry uses `<serviceId>/<key>` as a child's MQTT external ID. Use the returned hub UUID in API calls, as for other devices.
+
+| Topic | Publisher | Payload |
+| --- | --- | --- |
+| `B` | bridge, retained | `{"name":"Utility controller","host":"pi.local","enabled":true,"online":["relay7"]}` every 30 seconds and after changes. The host is optional. Set the last will to `offline` and send it at shutdown. |
+| `gethome/device/<serviceId>/bridge-info` | hub, retained | The hub saves the name and optional host from a valid status here. When the will replaces the status with `offline`, the hub can still identify the controller after a restart. Leave this topic to the hub. |
+| `B/relay7` | bridge, retained | One complete child snapshot, as below. Publish an empty retained payload only for permanent deletion. |
+| `B/relay7/set/1` | hub, live | Canonical JSON command for child endpoint 1. Always include the endpoint. |
+| `B/relay7/event/1` | bridge, live | A single event object, e.g. `{"button":"top","gesture":"single"}`, only for a device with that capability. |
+| `B/relay7/removed` | hub, retained | `1` after explicit removal of a child. Suppresses discovery even on broker replay. Clear the marker and republish the snapshot for a deliberate rejoin. |
+| `gethome/device/<serviceId>/set` | hub, live | Controller power or toggle command. Turn the external connection on or off and confirm by reporting `B`. |
+
+A snapshot contains the ordinary discovery document and current canonical state by endpoint.
+
+```json
+{
+  "config": {
+    "name": "Desk lamp",
+    "endpoints": [
+      {"endpointId": 1, "deviceKind": "light", "capabilities": ["onOff"], "primary": "onOff"}
+    ]
+  },
+  "states": [{"endpointId": 1, "state": {"onOff": true}}]
+}
+```
+
+The hub accepts up to 512 children per bridge and up to 64 distinct endpoints per child, numbered 0 through 65535. Leave `reachable` and transient events out of snapshots. Use real feedback for state. Drop retained commands and never replay commands across a disconnect.
+
+The controller is a program with a switch on endpoint 1. With `enabled:false` the switch remains online, children stay in their rooms offline, and child commands and presses cannot pass. With a stopped program the switch goes offline too. The hub expires a silent controller after 90 seconds. Disconnecting an integration does not change the physical state of its loads. Deleting the controller clears its retained status, the saved identity and the usual discovery topic. Its children stay offline with their history until individually removed or the service returns. A service should honor deletion on its own discovery topic as described above.

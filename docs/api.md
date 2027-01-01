@@ -819,6 +819,8 @@ POST /api/v1/mqtt/device-accounts
   sentence is in `detail` — and nothing is kept: no row, no account, and a
   device that already had one keeps the one it had.
 
+`GET /hub` also advertises `mqtt.bridges: true` when the [multi-device MQTT convention](mqtt-integrations.md#existing-controllers-with-several-devices) is enabled. A controller uses one account. Its children have distinct hub UUIDs and MQTT external IDs of the form `service/child`. Treat the latter as opaque and use the UUID for commands. The switch has `program.mqttBridge: true` and the `onOff` capability. Turning it off keeps its children registered and marks them offline.
+
 **Ask `GET /hub` for `mqtt.deviceAccounts.available` first.** A hub from before
 this answers these routes `404`, and one whose installer could not set them up
 — a broker that asks for no password, or an installer older than the hub build
