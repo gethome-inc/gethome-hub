@@ -777,6 +777,8 @@ describe('finding a Matter accessory that has been gone for longer than a day', 
 const WATCHDOG = path.join(repoRoot, 'deploy', 'wifi-watchdog.sh');
 /** What `ip neigh show … nud reachable` prints when the gateway has answered. */
 const ANSWER = '192.168.0.1 lladdr 02:00:00:00:00:01 REACHABLE';
+const PROFILE = '10a28575-bb93-4861-a86a-e5aa34277c1d';
+const REJOIN = `nmcli -w 0 connection up uuid ${PROFILE} ifname wlan0`;
 /** The keep-alive's memory, as it writes it: address, link address, last reached. */
 const MEMORY = ['192.168.0.1 02:00:00:00:00:01 1792009718', 'fe80::81b:2cff:fe3d:4e5f 0a:1b:2c:3d:4e:5f 1792009700', ''].join(
   '\n',
@@ -857,21 +859,47 @@ function watchdogHub(
   script_(
     path.join(bin, 'ip'),
     `case "$*" in
+       "-4 route show default dev wlan0") [ -f "${dir}/no-route" ] || echo "default via 192.168.0.1 proto dhcp" ;;
+       "-4 neigh show 192.168.0.1 dev wlan0")
+         [ -f "${dir}/read-fails" ] && exit 1
+         # Real iproute2 puts a space after the state on this Pi.
+         printf '%s \\n' "$(cat "${dir}/router")" ;;
        "neigh show dev "*" nud reachable") [ -f "${reach}" ] && cat "${reach}"; exit 0 ;;
        "neigh show dev "*) printf '192.168.0.1  FAILED\\nfe80::1  FAILED\\n192.168.0.218 lladdr 0a:1b:2c:3d:4e:5f STALE\\n' ;;
-       "neigh replace "*) echo "ip $*" >> "${calls}"; [ -f "${dir}/answers-when-asked" ] && echo "${ANSWER}" > "${reach}"; exit 0 ;;
+       "neigh replace "*)
+         echo "ip $*" >> "${calls}"
+         [ -f "${dir}/probe-fails" ] && exit 1
+         [ -f "${dir}/answers-when-asked" ] && echo "${ANSWER}" > "${reach}"
+         if [ -f "${dir}/router" ]; then
+           [ -f "${dir}/router-answers-probe" ] && echo "${ANSWER}" > "${dir}/router"
+           [ -f "${dir}/probe-pending" ] && echo "192.168.0.1 PROBE" > "${dir}/router"
+           [ -f "${dir}/route-changes" ] && : > "${dir}/no-route"
+           [ -f "${dir}/profile-changes" ] && echo '28ea02f5-4289-49d1-a6fb-2a2574f1187d' > "${dir}/profile"
+         fi
+         exit 0 ;;
        *) echo "unexpected ip $*" >> "${calls}" ;;
      esac`,
   );
   if (options.nmcli !== false) {
     // The state is only ever asked for in the C locale: in any other, this
-    // NetworkManager answers in German, as a real one would. Nothing else is
-    // ever asked of it, and anything else is a call the suite will see.
+    // NetworkManager answers in German, as a real one would. The IPv4
+    // gateway is optional, so older tests can exercise the original path alone.
     script_(
       path.join(bin, 'nmcli'),
       `case "$*" in
          "-g GENERAL.STATE device show wlan0")
            if [ "\${LC_ALL:-}" = C ]; then cat "${dir}/nm-state"; else echo "100 (verbunden)"; fi ;;
+         "-w 4 -g GENERAL.STATE,GENERAL.CON-UUID,IP4.GATEWAY device show "*)
+           [ "\${LC_ALL:-}" = C ] && [ -f "${dir}/profile" ] || exit 1
+           cat "${dir}/nm-state" "${dir}/profile"
+           echo '192.168.0.1' ;;
+         "-w 4 -g connection.autoconnect,connection.type,ipv4.method connection show uuid ${PROFILE}")
+           if [ -f "${dir}/manual" ]; then echo no; else echo yes; fi
+           echo 802-11-wireless
+           if [ -f "${dir}/static" ]; then echo manual; else echo auto; fi ;;
+         "-w 0 connection up "*)
+           echo "nmcli $*" >> "${calls}"
+           [ ! -f "${dir}/join-refused" ] ;;
          *) echo "unexpected nmcli $*" >> "${calls}"; exit 1 ;;
        esac`,
     );
@@ -897,7 +925,16 @@ function watchdogHub(
      [ -f "${dir}/reload-cures" ] && echo "${ANSWER}" > "${reach}"
      exit 0`,
   );
-  script_(path.join(bin, 'systemctl'), `echo "systemctl $*" >> "${calls}"; [ "$1" = reboot ] && [ -f "${dir}/reboot-refused" ] && exit 1; exit 0`);
+  script_(path.join(bin, 'systemctl'), `
+    if [ "$*" = "show -p ActiveState --value gethome-update.service gethome-wifi.service" ]; then
+      if [ -f "${dir}/updating" ]; then echo activating; else echo inactive; fi
+      echo
+      if [ -f "${dir}/switching" ]; then echo activating; else echo inactive; fi
+      exit 0
+    fi
+    echo "systemctl $*" >> "${calls}"
+    [ "$1" = reboot ] && [ -f "${dir}/reboot-refused" ] && exit 1
+    exit 0`);
   script_(
     path.join(bin, 'logger'),
     `if [ "$1 $2 $3" = "-t gethome-wifi-watchdog --" ]; then shift 3; printf '%s\\n' "$*" >> "${log}"
@@ -946,6 +983,13 @@ function watchdogHub(
       if (yes) writeFileSync(reach, `${ANSWER}\n`);
       else rmSync(reach, { force: true });
     },
+    /** A local peer can answer even when the default gateway does not. */
+    gateway(entry = ANSWER, profile = PROFILE): void {
+      writeFileSync(path.join(dir, 'profile'), `${profile}\n`);
+      writeFileSync(path.join(dir, 'router'), `${entry}\n`);
+      writeFileSync(reach, 'fe80::1 lladdr 02:00:00:00:00:02 REACHABLE\n');
+    },
+    window: path.join(dir, 'state.window'),
     /** What NetworkManager says the device's state is. */
     nm(state: string): void {
       writeFileSync(path.join(dir, 'nm-state'), `${state}\n`);
@@ -1502,6 +1546,200 @@ describe('a hub whose Wi-Fi stays connected while nothing gets through', () => {
   });
 });
 
+describe('intermittent loss of the Wi-Fi gateway', () => {
+  const missed = '192.168.0.1 FAILED';
+
+  // Six failed checks, a few minutes of good service, then another burst.
+  // Neither burst is long enough to trip the five-minute watchdog.
+  function intermittent(allPeers = false) {
+    const hub = watchdogHub();
+    hub.gateway();
+    hub.run(5000);
+    hub.gateway(missed);
+    if (allPeers) hub.answering(false);
+    hub.rounds(5020, 5120);
+    hub.gateway();
+    hub.rounds(5140, 5300);
+    hub.gateway(missed);
+    if (allPeers) hub.answering(false);
+    hub.rounds(5320, 5360);
+    expect(actions(hub.calls())).toEqual([]);
+    return hub;
+  }
+
+  // Start guard tests one round before the decision. The two replay tests
+  // below establish these files by running the entire sequence as well.
+  function beforeDecision() {
+    const hub = watchdogHub();
+    hub.gateway(missed);
+    hub.remember('5360 0 0 0 0 wlan0\n');
+    writeFileSync(hub.window, `0 5360 watch wlan0 ${PROFILE} 192.168.0.1 02:00:00:00:00:01 oxxxxxxoooooooooxxx\n`);
+    return hub;
+  }
+
+  it('asks the router again and rejoins only the active profile, even while a peer answers', () => {
+    const hub = intermittent();
+    hub.run(5380);
+    expect(hub.calls()).toEqual([
+      'ip neigh replace 192.168.0.1 lladdr 02:00:00:00:00:01 nud probe dev wlan0',
+      REJOIN,
+    ]);
+    expect(hub.log().some((s) => s.includes('10 of 20') && s.includes('Rejoining'))).toBe(true);
+    expect(hub.log().some((s) => s.includes('Before rejoining — radio:'))).toBe(true);
+    expect(hub.log().join(' ')).not.toContain(PROFILE);
+    expect(statSync(hub.window).mode & 0o777).toBe(0o600);
+    hub.gateway();
+    hub.rounds(5400, 5420);
+    expect(hub.log().join(' ')).not.toContain('Gateway recovery confirmed');
+    hub.run(5440);
+    expect(hub.log().filter((s) => s.includes('Gateway recovery confirmed'))).toHaveLength(1);
+    expect(actions(hub.calls())).toEqual([REJOIN]);
+  });
+
+  it('also catches repeated loss of every neighbour without changing the total-outage timer', () => {
+    const hub = intermittent(true);
+    hub.run(5380);
+    expect(actions(hub.calls())).toEqual([REJOIN]);
+    hub.nm('70 (connecting (getting IP configuration))');
+    hub.rounds(5400, 5720, 20, null);
+    expect(hub.log().filter((s) => s.includes('recovery still unconfirmed'))).toHaveLength(1);
+    expect(actions(hub.calls())).toEqual([REJOIN]);
+  });
+
+  it('never interrupts a continuous blackout with a rejoin', () => {
+    const hub = watchdogHub();
+    hub.gateway();
+    hub.run(5000);
+    hub.gateway(missed);
+    hub.answering(false);
+    hub.rounds(5020, 5300);
+    expect(actions(hub.calls())).toEqual(RELOAD);
+    hub.run(5600, null);
+    expect(actions(hub.calls())).toEqual([...RELOAD, RESTART]);
+  });
+
+  it('catches two short blackouts even with a probe still in flight in each one', () => {
+    const hub = watchdogHub();
+    hub.gateway();
+    hub.run(5000);
+    const pending = '192.168.0.1 lladdr 02:00:00:00:00:01 PROBE';
+    // The keep-alive retries every sixth round. One inconclusive sample
+    // per burst leaves five misses in each, the tenth at two minutes.
+    hub.gateway(missed);
+    hub.answering(false);
+    hub.rounds(5020, 5100);
+    hub.gateway(pending);
+    hub.answering(false);
+    hub.run(5120);
+    hub.gateway();
+    hub.rounds(5140, 5340);
+    hub.gateway(pending);
+    hub.answering(false);
+    hub.run(5360);
+    hub.gateway(missed);
+    hub.answering(false);
+    hub.rounds(5380, 5460);
+    expect(actions(hub.calls())).toEqual([REJOIN]);
+    hub.gateway();
+    hub.run(5480);
+    expect(hub.log().filter((line) => line.includes('Last step taken')).at(-1)).toMatch(
+      /Last step taken: requesting a Wi-Fi rejoin, 20 s before/,
+    );
+  });
+
+  it.each([
+    'router-answers-probe', 'probe-fails', 'probe-pending', 'profile-changes', 'route-changes',
+    'updating', 'switching', 'manual', 'static', 'no-route',
+  ])('vetoes a rejoin when %s', (flag) => {
+    const hub = beforeDecision();
+    hub.flag(flag);
+    hub.run(5380);
+    expect(actions(hub.calls()), flag).toEqual([]);
+    if (flag === 'router-answers-probe') expect(hub.log().join(' ')).toMatch(/answered.*recheck/i);
+    if (['manual', 'static', 'no-route', 'updating', 'switching'].includes(flag)) expect(hub.calls()).toEqual([]);
+  });
+
+  it('does not forget the burst when only the last probe got through', () => {
+    const hub = beforeDecision();
+    hub.flag('router-answers-probe');
+    hub.run(5380);
+    hub.flag('router-answers-probe', false);
+    hub.gateway(missed);
+    hub.run(5400);
+    expect(actions(hub.calls())).toEqual([REJOIN]);
+  });
+
+  it('never rejoins if the cooldown cannot be saved', () => {
+    const hub = beforeDecision();
+    mkdirSync(`${hub.window}.new`);
+    hub.run(5380);
+    expect(actions(hub.calls())).toEqual([]);
+    expect(hub.calls()).toHaveLength(1);
+  });
+
+  it('stays quiet on a healthy connection and keeps only thirty samples', () => {
+    const hub = watchdogHub();
+    hub.gateway();
+    hub.rounds(5000, 5660);
+    expect(hub.calls()).toEqual([]);
+    expect(hub.log()).toEqual([]);
+    expect(readFileSync(hub.window, 'utf8')).toMatch(/ o{30}\n$/);
+  });
+
+  it('keeps a failed or unconfirmed attempt on cooldown across calls, even with fresh losses', () => {
+    const hub = beforeDecision();
+    hub.flag('join-refused');
+    hub.run(5380);
+    expect(hub.log().join(' ')).toMatch(/rejoin request failed/i);
+    hub.flag('join-refused', false);
+    hub.gateway();
+    hub.rounds(5400, 5460);
+    hub.gateway(missed);
+    hub.rounds(5480, 5780);
+    expect(actions(hub.calls())).toEqual([REJOIN]);
+    hub.gateway();
+    hub.run(8760);
+    hub.gateway(missed);
+    hub.rounds(8780, 8960);
+    expect(actions(hub.calls())).toEqual([REJOIN]);
+    hub.run(8980);
+    expect(actions(hub.calls())).toEqual([REJOIN, REJOIN]);
+  });
+
+  it('does not accumulate old samples, unproven routes, an unreadable table or pending probes', () => {
+    const hub = watchdogHub();
+    hub.gateway(missed);
+    hub.rounds(5000, 5280);
+    hub.gateway();
+    hub.run(5300);
+    hub.gateway('192.168.0.1 lladdr 02:00:00:00:00:01 PROBE');
+    hub.rounds(5320, 5620);
+    hub.gateway(missed);
+    hub.flag('read-fails');
+    hub.rounds(5640, 5940);
+    hub.flag('read-fails', false);
+    hub.rounds(5960, 6080);
+    hub.gateway();
+    hub.rounds(6100, 6720);
+    hub.gateway(missed);
+    hub.rounds(6740, 6820);
+    expect(hub.calls()).toEqual([]);
+  });
+
+  it('discards an interrupted sequence, invalid state or a different profile and requires fresh evidence', () => {
+    for (const change of ['clock gap', 'invalid', 'different profile', 'disconnected', 'no route', 'wired']) {
+      const hub = beforeDecision();
+      if (change === 'invalid') writeFileSync(hub.window, 'nonsense\n');
+      if (change === 'different profile') hub.gateway(missed, '28ea02f5-4289-49d1-a6fb-2a2574f1187d');
+      if (change === 'disconnected') hub.nm('30 (disconnected)');
+      hub.run(change === 'clock gap' ? 5800 : 5380, change === 'no route' ? null : change === 'wired' ? 'eth0' : 'wlan0');
+      hub.nm('100 (connected)');
+      hub.run(change === 'clock gap' ? 5820 : 5400);
+      expect(hub.calls(), change).toEqual([]);
+    }
+  });
+});
+
 /** Where the installer puts the watchdog, and how the keep-alive reaches it. */
 describe('the watchdog in the keep-alive', () => {
   it('installs the watchdog from the build being installed, and bakes in where', () => {
@@ -1541,6 +1779,7 @@ describe('the watchdog in the keep-alive', () => {
     const hubctl = readFileSync(path.join(repoRoot, 'deploy', 'gethome-hubctl'), 'utf8');
     expect(hubctl).toContain('/usr/local/lib/gethome-wifi-watchdog.sh');
     expect(hubctl).toContain('/run/gethome-wifi-watchdog');
+    expect(hubctl).toContain('/run/gethome-wifi-watchdog.window /run/gethome-wifi-watchdog.window.new');
   });
 });
 

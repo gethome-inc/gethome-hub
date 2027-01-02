@@ -137,13 +137,22 @@ the shared two leaves those alone.
 Neither port should ever be forwarded through your router
 ([`security.md`](security.md)).
 
-A hub on Wi-Fi keeps an eye on its own connection. If it stays connected while
-nothing on the network answers it for five minutes — seen once, on a Zero 2 W,
-until somebody switched it off and on — it restarts its Wi-Fi radio, and if
-five more minutes bring nothing, it restarts itself, never more than once an
-hour. A router that is switched off or restarting does not set this off,
-because the hub sees its Wi-Fi go. What it saw and did is in
-`journalctl -t gethome-wifi-watchdog`.
+A hub on Wi-Fi checks its local network about every 20 seconds. If the router
+keeps dropping out while other replies still get through, the hub can ask
+NetworkManager to rejoin the same Wi-Fi network. This briefly interrupts Wi-Fi
+and leaves the hub service running. It requires at least ten missed checks in
+the last thirty, a fresh failed check and a profile set to reconnect and get
+its address automatically. It can happen at most once an hour per boot.
+
+If Wi-Fi stays connected but **nothing** answers for five minutes, the hub
+restarts its Wi-Fi radio. If five more minutes bring no reply, it can restart
+the machine. When the access point goes away, NetworkManager handles reconnecting.
+
+After a problem, run `journalctl -t gethome-wifi-watchdog --since yesterday`
+on the hub. The system journal records incidents, recovery attempts and whether
+the gateway answered afterwards. It survives a reboot within the shared 64 MB
+journal limit. Routine checks stay in memory. These checks cannot see a failure
+confined to one phone while the router and other devices remain reachable.
 
 ## Moving it to another network
 

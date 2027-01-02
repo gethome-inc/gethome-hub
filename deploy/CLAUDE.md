@@ -801,6 +801,25 @@ with a device list longer than a pipe holds.
   reaches it; and the hub exchanging traffic with the gateway throughout rules
   out its own radio, its power save and anything the *hub* buffers. Those two
   fixes are real and stand on their own measurements. Neither was this.
+- **A brief reply can hide hours of intermittent loss.** One Zero 2 W had
+  five gaps of 142–162 seconds and two expired DHCP leases in a night. A
+  single reachable neighbour quite rightly cancelled the full-outage timer.
+  `wifi-watchdog.sh` therefore also tracks the IPv4 gateway for the current
+  NetworkManager profile in `/run/gethome-wifi-watchdog.window`. A sample is
+  `o` for REACHABLE, `x` for FAILED or absent and `.` for inconclusive. Only
+  a router seen REACHABLE can start a window. Gaps over 50 seconds, a lost
+  route or a different connection discard old evidence. The last attempt
+  stays on file for the boot, including a refused request.
+  Ten misses in thirty rounds, including this check and one of the two before
+  it, warrant a fresh unicast probe if any neighbour has answered within
+  three minutes. Only FAILED after that probe can trigger
+  a rejoin, on the same active auto-connect DHCP profile, outside an update
+  or Wi-Fi change. The first ten minutes of uptime and the hour after each
+  request are protected. Three consecutive good checks confirm recovery.
+  The journal logs transitions and evidence at an attempt. No periodic disk
+  log, no Internet check, and no driver reload or reboot for intermittent
+  loss. The recovery thresholds are conservative defaults. Whether a rejoin
+  fixes a particular incident is a question for the next incident's journal.
 - **A hub whose Wi-Fi stays connected while nothing gets through restarts its
   radio, then itself.** A third shape, and the one the two above are not: on
   2026-10-15 the owner's Zero 2 W passed no traffic at all for fifty minutes —
