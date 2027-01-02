@@ -67,7 +67,7 @@ flowchart TB
 
 ## What it does
 
-- **Every device, one app.** Matter devices, Zigbee devices (through [Zigbee2MQTT](https://www.zigbee2mqtt.io) and a USB stick) and your own MQTT hardware all speak one typed schema — 27 capabilities across 16 kinds of device — so each gets controls that fit it. → [Zigbee](docs/zigbee.md) · [Matter](docs/matter.md) · [the schema](docs/device-schema.md)
+- **Every device, one app.** Matter devices, Zigbee devices (through [Zigbee2MQTT](https://www.zigbee2mqtt.io) and a USB stick) and your own MQTT hardware all speak one typed schema — 28 capabilities across 16 kinds of device — so each gets controls that fit it. → [Zigbee](docs/zigbee.md) · [Matter](docs/matter.md) · [the schema](docs/device-schema.md)
 - **Ask the house.** An assistant answers questions about your home, works your devices and presses your scenes — typed, or spoken. It runs on your own Anthropic or OpenAI key; the spoken version needs an OpenAI key. → [The assistant](docs/assistant.md)
 - **Rules in plain words.** Describe what you want and an agent writes the rule, shows it back to you as a flow and saves it *switched off* until you turn it on. Scenes are rules you can press. Rules keep running with no AI key at all. → [Automations](docs/automations.md)
 - **Devices it has never seen.** Pair a Zigbee device the hub doesn't know and an agent works out what it is, so it gets real controls instead of a blank tile. It needs your AI key; without one the device still appears, flagged *needs review*. → [AI device recognition](docs/ai-adaptation.md)
@@ -159,7 +159,7 @@ The API answers at `http://<hub>:8420/api/v1/hub`. An update keeps the running b
 
 - **No cloud account, relay or tunnel.** The hub opens nothing through your router, and your home lives in one file on its own card. **Don't forward port 8420 (the API) or 1883 (MQTT)** — both are plain connections meant for your home network, and your router is the boundary.
 - **Your AI key stays on the hub**, encrypted, and the API never returns it — not even to your phone. AI is optional, and [what each feature sends](https://gethome.me/privacy#ai) is written down.
-- **Every request but three needs a token or an API key** (the hub's public description, the claim, and the hub proving it is itself to an app that already has one), and the hub refuses any request addressed to a public domain name, which stops a web page from reaching it through your browser.
+- **Every request but four needs a token or an API key** (the hub's public description, the claim, the hub proving it is itself to an app that already has one, and a way back in for an owner that answers only the hub's own machine), and the hub refuses any request addressed to a public domain name, which stops a web page from reaching it through your browser.
 - **The installer checks what it downloads** against published checksums, and leaves your running hub alone if anything doesn't match.
 
 → [Privacy and network security](docs/security.md), including the short, honest list of what does leave the hub.

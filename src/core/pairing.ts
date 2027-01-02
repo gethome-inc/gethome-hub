@@ -237,9 +237,12 @@ export class PairingService {
    * path has honoured it just as long — the route simply never passed one, so
    * every invite was a `member` invite. `roleId` is the real answer now and
    * the word beside it is the rollback mirror, exactly as on `members`.
+   *
+   * `createdBy` is null for a code asked for on the hub's own machine, where
+   * there is no member to name (`core/owner-proof.ts`).
    */
   async createInvite(
-    createdBy: string,
+    createdBy: string | null,
     roleId?: string,
   ): Promise<{ code: string; expiresAt: Date; roleId: string | null }> {
     const code = generateNumericCode();
@@ -278,7 +281,7 @@ export class PairingService {
    * own guard on top.
    */
   async createSignInCode(
-    createdBy: string,
+    createdBy: string | null,
     memberId: string,
   ): Promise<{ code: string; expiresAt: Date; memberId: string; memberName: string } | null> {
     const member = await this.db.query.members.findFirst({ where: eq(members.id, memberId) });
@@ -294,6 +297,33 @@ export class PairingService {
       expiresAt,
     });
     return { code, expiresAt, memberId: member.id, memberName: member.name };
+  }
+
+  /**
+   * The home's owners, for somebody on the hub's own machine to say which of
+   * them they are (`POST /hub/owner-code`), the one who came by last first.
+   *
+   * `lastUsedAt` is what tells two of them apart when the names do not — a Mac
+   * that has been in a drawer since spring, and the phone used this morning —
+   * and it is null for an owner whose devices never came back after pairing.
+   */
+  async owners(): Promise<{ memberId: string; name: string; lastUsedAt: Date | null }[]> {
+    const rows = await this.db
+      .select({ memberId: members.id, name: members.name, lastUsedAt: tokens.lastUsedAt })
+      .from(members)
+      .leftJoin(tokens, eq(tokens.memberId, members.id))
+      .where(eq(members.role, 'owner'));
+    const latest = new Map<string, { memberId: string; name: string; lastUsedAt: Date | null }>();
+    for (const row of rows) {
+      const known = latest.get(row.memberId);
+      if (!known || (row.lastUsedAt?.getTime() ?? 0) > (known.lastUsedAt?.getTime() ?? 0)) {
+        latest.set(row.memberId, row);
+      }
+    }
+    return [...latest.values()].sort(
+      (a, b) =>
+        (b.lastUsedAt?.getTime() ?? 0) - (a.lastUsedAt?.getTime() ?? 0) || a.name.localeCompare(b.name),
+    );
   }
 
   /** Resolve a bearer token to its member, refreshing last_used_at now and then. */

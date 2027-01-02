@@ -466,7 +466,7 @@ ignored files without a word, a hub's `data/` included.
   `STATE_FLUSH_MS` debounce, the MQTT observer, the activity log, reading
   history, the permit-join window, a radio that is off versus missing, the
   memory-pressure watch and a suspended radio, per-member favorites,
-  `offlineExpected`, the pairing-code and `gethome-hubctl claim` contracts, and
+  `offlineExpected`, the pairing-code and `gethome-hubctl claim`/`owner-code` contracts, and
   the home's one name. One of its rules binds code outside that directory, so
   it stays here: the history table **is `WITHOUT ROWID`**, which drizzle cannot
   express — the migration is hand-finished and `db:generate` must never be
@@ -501,6 +501,17 @@ ignored files without a word, a hub's `data/` included.
   drawing cost in `ai_runs` — and **the traps in the suites themselves live in
   `test/CLAUDE.md`**: a mock's history is per test, and a wait has to be for
   the thing an assertion is about, never for a count something else can reach.
+- **Cameras' conventions live in `src/cameras/CLAUDE.md`** — the address
+  policy, attestation, one upstream per stream — and **panels' in
+  `src/panels/CLAUDE.md`** — one collection for every kind, the bounds,
+  serving from the manifest, the write that writes nothing. One rule binds the schema, the AI descriptor and
+  the automation DSL, so it stays here: **`camera` is a capability the hub
+  derives and no document may declare.** Discovery, mappings and rules
+  validate against `DECLARABLE_CAPABILITY_KINDS`, which stops one short of
+  `CAPABILITY_KINDS`, because a hub from before cameras refuses a whole
+  discovery document over a kind it doesn't know, and the build an update rolls
+  back to has to read every mapping and rule this one stored. A future
+  hub-derived kind goes after `camera` in the same way.
 - **Nothing is unsupported by default — three layers, in order.** Devices are
   made usable by (1) **typed capabilities** (canonical schema), then (2)
   **generic custom fields** (`custom`) for every leftover parameter, generated
@@ -608,12 +619,31 @@ ignored files without a word, a hub's `data/` included.
   raw foreign key would turn an ordinary removal into a 500, and a code left to
   expire is fifteen minutes in which somebody just removed could let themselves
   back in.
+- **The way in that no member grants is the hub's own machine, and it is asked
+  for, proved and written down.** Every code that lets an owner in needs an
+  owner, so a home whose one owner lost their one device had `gethome-hubctl
+  uninstall` and nothing else. `gethome-hubctl owner-code` asks the running hub
+  (`POST /hub/owner-code`) for an owner's sign-in code or an owner invite —
+  the codes there have always been, through `/pair`, so no shipped app has to
+  learn anything. `docs/api.md` is canonical. Four rules. **The route answers
+  one question first, with one refusal**: loopback *and* the 32 bytes in
+  `<data>/owner-proof`, under a minute old and used once
+  (`src/core/owner-proof.ts`). Neither is enough alone — a proxy on the same
+  machine makes every request a loopback one — and a body that would be a `400`
+  must not say so to somebody who has not proved anything. **The script never
+  writes to the database**: a second process on a 512 MB board is memory it does
+  not have, and a change made behind the running hub is one nobody is told of.
+  **Owners only**: a Member is let in by an owner who is back, and a route that
+  minted any role would be a second `POST /invites` with no caller to ask about.
+  **It is always a line in the log** (`member.owner-code`), with no `memberId`,
+  written before the code is answered.
 - **The hub is a LAN service, and the one attack that reaches past a bearer
-  token is rebinding.** Every route but `GET /hub`, `POST /pair` and
-  `POST /hub/proof` is behind a token, and no browser can attach one
-  cross-origin: there are no cookies here, so a hostile page has no ambient
-  authority to borrow, and asking for an
-  `Authorization` header triggers a preflight this API answers with a 404.
+  token is rebinding.** Every route but `GET /hub`, `POST /pair`, `POST
+  /hub/proof` and `POST /hub/owner-code` (which answers only this machine) is
+  behind a token, and no browser can attach one cross-origin: there are no
+  cookies here, so a hostile page has no ambient authority to borrow, and asking
+  for an `Authorization` header triggers a preflight this API answers with a
+  404.
   **That is why no CORS plugin is registered — the absence is the policy**, and
   adding one would be handing back exactly what it withholds. DNS rebinding
   walks past all of it by changing what the browser *thinks* the origin is: a
@@ -636,7 +666,7 @@ ignored files without a word, a hub's `data/` included.
   because whoever meets it is almost always somebody who reached their own hub
   by a name nobody anticipated. It hangs off `onRequest` rather than a
   per-route `preHandler`, which is the placement doing the work: before the
-  body, before the three unauthenticated routes — `GET /hub` is exactly what a
+  body, before the four unauthenticated routes — `GET /hub` is exactly what a
   rebound page reads, so exempting the public route would be exempting the
   target — and before the WebSocket upgrade, where a socket authorizes once and
   then streams the home. `EXTRA_ALLOWED_HOSTS` **adds** rather than replaces,
@@ -898,8 +928,9 @@ ignored files without a word, a hub's `data/` included.
   `read`: that is `authed` copied onto a `POST`, the one mistake worth stopping
   loudly. `test/api-keys.test.ts` holds the whole table route by route — a new
   route needs its line there, which is the point. Never through a key: minting
-  a credential (`POST /invites`, `/api-keys`), changing or ending a membership
-  (`/members/me`), and every conversation, reading included.
+  a credential (`POST /invites`, `/api-keys`, a device's broker account on
+  `/mqtt/device-accounts`), changing or ending a membership (`/members/me`),
+  and every conversation, reading included.
   **A handler asks as the caller, never as the bare member** — `can(access,
   request, p)` from `api/auth.ts`, `canAs`/`permissionsAs` on the socket.
   `access.can(request.member.id, …)` compiles, passes every member test and
@@ -907,8 +938,9 @@ ignored files without a word, a hub's `data/` included.
   for it. And **what a key does is written as its member, through it**: every
   activity row goes through `actor(request)`, which keeps `memberId` and
   `data.memberName` the member's and adds `via: "api"`, the key's id and name,
-  and the key in the sentence — `automation.ran` alone leaves `memberName` off,
-  and `presser` in `server.ts` says why. An explicit helper, deliberately not
+  and the key in the sentence — `automation.ran` and `device.mqtt-account`
+  leave `memberName` off, and `presser` and `accountRow` in `server.ts` say
+  why. An explicit helper, deliberately not
   AsyncLocalStorage, which would follow a key into the timers the automation
   engine sets up during its request.
   Three smaller things that bite. **The socket authenticates inside its
@@ -967,7 +999,7 @@ The full contract — the installer's marker vocabulary, the radio budget,
 Zigbee detection, memory limits and cgroups, mosquitto's two accounts, Wi-Fi
 power save and reachability, mDNS, bundles, versioning and rollback — is in
 `deploy/CLAUDE.md`, which loads when you work under `deploy/`. Read it before
-touching anything there. Six of its rules have a `src/` half and bind code
+touching anything there. Eight of its rules have a `src/` half and bind code
 outside `deploy/`, so they stay here:
 
 - **`install.sh`'s `@@…@@` markers are a wire protocol.** The Mac app, gethome studio,
@@ -1008,6 +1040,22 @@ outside `deploy/`, so they stay here:
   `requestWifiChange` on one side and the script's `field` on the other, which
   is why `test/deploy-wifi-networks.test.ts` writes with the first and runs the
   second rather than testing either alone.
+- **The hub records its devices' broker accounts the same way, and never a
+  password.** `POST`/`DELETE /mqtt/device-accounts` and every removed MQTT
+  device (`src/core/mqtt-device-accounts.ts`) rewrite one list in
+  `<data>/mqtt-accounts/` — a device id, a project key and mosquitto's own
+  hash of a password per line — and `deploy/mqtt-accounts.sh` rebuilds the
+  broker's password file and ACL from it as root and has the broker read them
+  again; `<data>/mqtt-accounts/enabled` is the capability. Three rules cross
+  the boundary. **The id is the broker username**, so it stays the MQTT
+  convention's device id and never either of the broker's own two names —
+  refused by the hub *and* by the script. **The list is whole and the hash is
+  the hub's**, so the installer can put every account back after it writes the
+  password file afresh, and nothing root reads is a secret. And the file
+  format is the service's `listBody` on one side and the script's
+  `valid_accounts` on the other, which is why
+  `test/mqtt-device-accounts.test.ts` writes with the first and runs the
+  second rather than testing either alone.
 - **The hub records where its Matter accessories are, and the keep-alive asks
   after them.** `src/adapters/matter/neighbours.ts` writes each accessory's
   link-local address and MAC to `<data>/matter-neighbours`, and the root
@@ -1018,6 +1066,17 @@ outside `deploy/`, so they stay here:
   (`test/deploy-wifi.test.ts` holds them together), and the keep-alive takes a
   line only if it is exactly a link-local address and a MAC, because the hub's
   user writes it and root reads it.
+- **The hub asks for gethome studio's services to be stopped the same way.**
+  Studio's units on the hub's machine (`ds-<service>-<project key>`, in
+  `ds.slice`) go before anything of the hub's own: `radio-pressure.ts` stops
+  them at the *warning* level of starvation before a radio, and
+  `src/core/studio-services.ts` when the card has less than the 150 MB the next
+  update needs. The hub writes an id into `<data>/studio-services/` and
+  `deploy/studio-services.sh` stops them as root with `systemctl disable --now`.
+  What runs is read from the cgroup tree, never by spawning `systemctl`; the
+  name check is one pattern (`STUDIO_UNIT`, mirrored in the script); and
+  `studioServices` on `GET /hub` is present only where `enabled` says the root
+  script is installed — a hub that cannot stop them never says it would.
 - **A migration has to be readable by the build before it.** The hub migrates
   at boot (`src/index.ts`), which is *before* the health check that decides
   whether the new build is any good — so by the time `install.sh` rolls back,
@@ -1130,7 +1189,8 @@ delegate registry → `docs/assistant.md`; portraits → `docs/portraits.md`;
 module boundaries → this file and the subsystem file for the directory you
 changed (`src/ai/CLAUDE.md`, `src/automations/CLAUDE.md`, `src/core/CLAUDE.md`,
 `src/adapters/zigbee/CLAUDE.md`, `src/adapters/matter/CLAUDE.md`,
-`src/portraits/CLAUDE.md`, `src/photos/CLAUDE.md`, `test/CLAUDE.md`, `deploy/CLAUDE.md`) +
+`src/portraits/CLAUDE.md`, `src/photos/CLAUDE.md`, `src/cameras/CLAUDE.md`,
+`src/panels/CLAUDE.md`, `test/CLAUDE.md`, `deploy/CLAUDE.md`) +
 `docs/architecture.md`; installer markers, autostart or Zigbee detection →
 `docs/zigbee.md` + the marker list in `deploy/install.sh` (and flag the Studio
 repo); the boards and Zigbee sticks the hub is tested on or recognises →
